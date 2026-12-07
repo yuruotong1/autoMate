@@ -90,13 +90,18 @@ def register(reg: ToolRegistry) -> None:
     ))
 
     def _read_script(name: str) -> dict:
-        path = PATHS.scripts / _safe_name(name)
-        # Allow caller to pass full filename too
-        if not path.exists():
-            path = PATHS.scripts / name
-        if not path.exists() or not path.is_file():
-            return {"error": "not found"}
-        return {"name": path.name, "source": path.read_text()}
+        scripts_dir = PATHS.scripts.resolve()
+        # Allow caller to pass full filename too, but only ever read a file whose
+        # real path is inside the scripts directory: an absolute path, "../" or a
+        # symlink must not reach other files such as the vault key (#170).
+        for candidate in (PATHS.scripts / _safe_name(name), PATHS.scripts / name):
+            try:
+                path = candidate.resolve()
+            except (OSError, RuntimeError):
+                continue
+            if path.is_relative_to(scripts_dir) and path.is_file():
+                return {"name": path.name, "source": path.read_text()}
+        return {"error": "not found"}
 
     reg.register(Tool(
         name="script.read",
