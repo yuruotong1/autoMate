@@ -94,7 +94,7 @@ Mailchimp · Twilio · Sentry · 飞书 · 钉钉 · 企业微信 · 微信公�
 **LLM 供应商 — 25 家**:OpenAI · Anthropic · Gemini · xAI Grok · Mistral ·
 Cohere · OpenRouter · Groq · Together · Fireworks · DeepInfra · DeepSeek ·
 Kimi · 通义 · 豆包 · 智谱 GLM · 百川 · Yi · MiniMax · 阶跃 · 混元 · 硅基流动 ·
-Ollama · LM Studio · 任意 OpenAI 兼容端点。
+Ollama · LM Studio · Rapid-MLX · 任意 OpenAI 兼容端点。
 
 ## 微信 / Telegram / WhatsApp 等 IM 怎么接
 

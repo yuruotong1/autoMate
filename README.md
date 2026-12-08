@@ -107,7 +107,7 @@ Twitter/X · SendGrid · Mailchimp · Twilio · Sentry · 飞书 · 钉钉 · �
 **LLM providers** — 25 in the catalog: OpenAI · Anthropic · Gemini · xAI Grok ·
 Mistral · Cohere · OpenRouter · Groq · Together · Fireworks · DeepInfra ·
 DeepSeek · Moonshot Kimi · 通义 · 豆包 · GLM · 百川 · Yi · MiniMax · 阶跃 ·
-混元 · 硅基流动 · Ollama · LM Studio · any OpenAI-compatible.
+混元 · 硅基流动 · Ollama · LM Studio · Rapid-MLX · any OpenAI-compatible.
 
 ## IM channels (WeChat / Telegram / WhatsApp / ...)
 
