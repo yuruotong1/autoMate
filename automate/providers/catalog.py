@@ -95,7 +95,7 @@ CATALOG: tuple[ProviderSpec, ...] = (
         "https://api.atlascloud.ai/v1",
         "https://docs.atlascloud.ai",
         "https://www.atlascloud.ai/console/api-keys",
-        ("qwen/qwen3.5-35b-a3b", "zai-org/glm-5", "moonshotai/kimi-k2.6", "deepseek-ai/DeepSeek-V3.1"),
+        ("qwen/qwen3.5-35b-a3b", "zai-org/glm-5", "moonshotai/kimi-k2.6", "deepseek-ai/deepseek-v4-flash"),
         notes="One key for open-weights models; model names are vendor-prefixed. GET /v1/models lists what the key can reach."),
 
     # ---------- China ----------
