@@ -68,7 +68,7 @@ def find(*, query: str = "", kinds: list[str] | None = None,
 def _search_notes(db, fts, tag_pat, after, before, limit) -> list[dict]:
     where, params = [], []
     if fts:
-        where.append("notes.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?)")
+        where.append("notes_fts MATCH ?")
         params.append(fts)
     if tag_pat:
         where.append("(',' || notes.tags || ',') LIKE ?")
@@ -87,7 +87,7 @@ def _search_notes(db, fts, tag_pat, after, before, limit) -> list[dict]:
         f"  notes.tags AS tags, notes.updated_at AS updated_at, "
         f"  {rank_sql} AS rank, 'note' AS kind "
         f"FROM notes "
-        + ("LEFT JOIN notes_fts ON notes_fts.rowid = notes.rowid " if fts else "")
+        + ("JOIN notes_fts ON notes_fts.rowid = notes.rowid " if fts else "")
         + sql_where
         + " ORDER BY rank, notes.updated_at DESC LIMIT ?"
     )
@@ -102,7 +102,7 @@ def _search_notes(db, fts, tag_pat, after, before, limit) -> list[dict]:
 def _search_files(db, fts, tag_pat, after, before, limit) -> list[dict]:
     where, params = [], []
     if fts:
-        where.append("files_meta.rowid IN (SELECT rowid FROM files_fts WHERE files_fts MATCH ?)")
+        where.append("files_fts MATCH ?")
         params.append(fts)
     if tag_pat:
         where.append("(',' || files_meta.tags || ',') LIKE ?")
@@ -121,7 +121,7 @@ def _search_files(db, fts, tag_pat, after, before, limit) -> list[dict]:
         f"  files_meta.created_at AS updated_at, "
         f"  {rank_sql} AS rank, 'file' AS kind "
         f"FROM files_meta "
-        + ("LEFT JOIN files_fts ON files_fts.rowid = files_meta.rowid " if fts else "")
+        + ("JOIN files_fts ON files_fts.rowid = files_meta.rowid " if fts else "")
         + sql_where
         + " ORDER BY rank, files_meta.created_at DESC LIMIT ?"
     )
