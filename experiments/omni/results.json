@@ -1,0 +1,170 @@
+[
+  {
+    "group": "text",
+    "image": null,
+    "audio": null,
+    "answer": "B",
+    "expected": "B",
+    "ms": 801.5
+  },
+  {
+    "group": "text",
+    "image": null,
+    "audio": null,
+    "answer": "D",
+    "expected": "D",
+    "ms": 302.0
+  },
+  {
+    "group": "typed",
+    "image": "meeting",
+    "audio": null,
+    "answer": "D",
+    "expected": "B",
+    "ms": 1224.3
+  },
+  {
+    "group": "typed",
+    "image": "test",
+    "audio": null,
+    "answer": "A",
+    "expected": "A",
+    "ms": 1152.3
+  },
+  {
+    "group": "typed",
+    "image": "owner",
+    "audio": null,
+    "answer": "C",
+    "expected": "C",
+    "ms": 1151.5
+  },
+  {
+    "group": "typed",
+    "image": "meeting",
+    "audio": null,
+    "answer": "D",
+    "expected": "D",
+    "ms": 1151.8
+  },
+  {
+    "group": "typed",
+    "image": "sample",
+    "audio": null,
+    "answer": "A",
+    "expected": "D",
+    "ms": 1149.3
+  },
+  {
+    "group": "typed",
+    "image": "done",
+    "audio": null,
+    "answer": "C",
+    "expected": "D",
+    "ms": 1150.9
+  },
+  {
+    "group": "typed",
+    "image": "other",
+    "audio": null,
+    "answer": "D",
+    "expected": "D",
+    "ms": 1148.3
+  },
+  {
+    "group": "voice",
+    "image": "meeting",
+    "audio": "ask",
+    "answer": "D",
+    "expected": "B",
+    "ms": 1440.0
+  },
+  {
+    "group": "voice",
+    "image": "test",
+    "audio": "ask",
+    "answer": "D",
+    "expected": "A",
+    "ms": 1480.8
+  },
+  {
+    "group": "voice",
+    "image": "owner",
+    "audio": "ask",
+    "answer": "D",
+    "expected": "C",
+    "ms": 1458.0
+  },
+  {
+    "group": "voice",
+    "image": "meeting",
+    "audio": "stop",
+    "answer": "D",
+    "expected": "D",
+    "ms": 1250.6
+  },
+  {
+    "group": "voice",
+    "image": "test",
+    "audio": "stop",
+    "answer": "D",
+    "expected": "D",
+    "ms": 1251.4
+  },
+  {
+    "group": "voice",
+    "image": "meeting",
+    "audio": "weather",
+    "answer": "D",
+    "expected": "D",
+    "ms": 1209.8
+  },
+  {
+    "group": "voice",
+    "image": "sample",
+    "audio": "ask",
+    "answer": "D",
+    "expected": "D",
+    "ms": 1497.3
+  },
+  {
+    "group": "voice",
+    "image": "done",
+    "audio": "ask",
+    "answer": "D",
+    "expected": "D",
+    "ms": 1495.7
+  },
+  {
+    "group": "voice",
+    "image": "other",
+    "audio": "ask",
+    "answer": "D",
+    "expected": "D",
+    "ms": 1452.6
+  },
+  {
+    "group": "listen",
+    "image": null,
+    "audio": "ask",
+    "answer": "请问您想让我转写哪段语音？",
+    "expected": "请帮我检查一下这份文档漏填了什么",
+    "ms": 737.2
+  },
+  {
+    "group": "listen",
+    "image": null,
+    "audio": "stop",
+    "answer": "Yeah yeah yeah, what I make here, what",
+    "expected": "先别检查我还没写完",
+    "ms": 519.2
+  },
+  {
+    "group": "listen",
+    "image": null,
+    "audio": "weather",
+    "answer": "门天,我叫",
+    "expected": "明天会下雨吗",
+    "ms": 342.7
+  }
+]

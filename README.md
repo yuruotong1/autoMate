@@ -4,17 +4,27 @@ A small, local macOS workflow assistant. Click the floating icon, type a task, a
 
 **Desktop preview · Apple Silicon · macOS 14+**. This branch replaces the v4 server. For the original web chat, notes, files, reminders, MCP server and setup guides, see [the v4.6.0 snapshot](https://github.com/yuruotong1/autoMate/tree/backup/pre-desktop-20261226). Older releases still contain the previous software. This preview does not migrate, read, or delete your old data.
 
+<img src="imgs/window-callout.png" width="532" alt="例会纪要样例中的负责人、截止日期与贴纸连线">
+
+*本机标注组件的离线排版示例，使用虚构表单。*
+
 ## 先试一次
 
 点击蓝色「A」悬浮图标，输入「核对会议纪要」，按回车。第一步会提示核对会议时间。点提示看说明，点「下一步」检查待办，点「完成」收起。按 Esc 可以暂时收起并保留本次草稿。
 
-- 点「…」选择技能或打开编辑器。每个步骤可填说明、必填字段、标准和本地附件路径。附件仅供手动打开查看。
+- 点「…」选择技能或打开编辑器。左侧点「＋」新建技能，右侧默认只显示步骤卡片，点文字直接编辑，第一行是收起时的摘要。按回车换行。⌘V 和 Ctrl+V 都可粘贴文字、截图或多个本地文件。点步骤编号收起。空步骤会跳过。按住步骤编号旁的六个点拖动排序。指向相邻步骤间的向下箭头，变成「＋」后点击插入，右上角「…」也可以调整顺序或删除。保存时新附件复制到本机应用支持目录，旧附件路径保留。移除引用不会删除原文件。附件供手动查看，暂不自动解读。
 - 用 ⌥ 空格呼出助手。如有快捷键冲突，点菜单栏图标。右键菜单栏图标可隐藏或退出。
-- 点击麦克风才请求授权，中文听写依赖系统的本地语音识别支持。停止后先核对文字，再手动提交。
-- 「选择窗口并持续观察」只处理你选中的一个窗口。观察时菜单栏会显示状态，收起面板不会停止观察。可从菜单栏右键停止。
+- 输入框为空时点麦克风开始连续对话。系统在设备上识别中文，短暂停顿后自动提交。识别到新的话会打断上一轮。收到音频后会显示输入电平。装有系统中文语音时会朗读回复。软件会过滤匹配的回声，嘈杂环境或外放时可能误识别。点方块、说「停止监听」或按 Esc 结束，未提交的内容不会自动发出。静默 2 分钟或连续运行 10 分钟也会停止。回答中也可以输入新问题，发送后会取消旧回复。
+- 回答以独立贴纸显示，可以拖动上沿，鼠标移入时左下角显示关闭按钮，也可右键复制或收起。用「… → 桌面画板」或输入 `/画板` 主动进入绘制模式，可画红框、圈、箭头、自由线条和文字。画板会接收鼠标操作，按 Esc 或「完成」清除退出，3 分钟后自动退出。
+- 平时不抓屏。语音询问画面时默认读取鼠标所在的整块显示器，已有单窗口跟随时仍只看该窗口。未授权时由系统选择共享屏幕，保留隐私指示。键盘输入「看一下屏幕，框出截止日期」，或点「看窗口并解释…」，选择一个窗口。带本地视觉模型的构建会分析所选窗口的单帧截图和 OCR 文字。按「检查窗口一次」只走技能检查。粘贴截图可问图，但不会标注桌面。
+- 仅对 OCR 能唯一定位的字段画红框，空间允许时用箭头连接说明，最多 3 处。标注不拦截点击，约 9 秒后清除。窗口移动或遮挡可能中止定位，同一窗口内滚动仍可能造成错位。使用系统选择器定位需要 macOS 15.2+。
+- 输入 `/标注自检`（macOS 14.4+）会新建一个含随机编号的临时样例窗口，仅截取该窗口并提问。编号比对用于检查读图路径，不能证明模型对其他画面的判断一定正确。
+- 编辑时可主动开启「跟随窗口 10 分钟」。只观察所选窗口，菜单栏显示眼睛图标。已有系统录屏授权时优先使用小型窗口名称列表，未获授权时使用系统选择器。桐木不会主动请求整屏权限。按 Esc 仅收起面板。可从菜单栏右键停止，或隐藏助手、进入技能编辑、手动推进步骤来结束跟随。到时自动停止。
+- 跟随期间最多每秒取两帧做灰度比较。画面变化后等约 0.7 秒稳定再识别，自动检查至少间隔 3 秒，只保留最新待处理帧。连续滚动会延后提示，细微改动或低对比度文字可能漏检。需要立即确认时可停止跟随，执行一次检查。
+- 跟随时不主动展开。悬浮图标出现小感叹号后点击查看。相同提示间隔至少 60 秒，每分钟最多提示 4 次。本机 OCR 进程空闲 45 秒释放。自动观察不调用大模型。主动问图会重新采样所选窗口并交给本机模型。不会为观察开启全局键盘监听或读取剪贴板。
 - 两个内置样例是测试记录预审和会议纪要检查。按关键词匹配技能，按每行一个「字段名：值」核对缺项。人工点「下一步」只切换提示，不代表验收通过。
 
-这是开发预览版。文字路径使用规则匹配，图片路径使用本机 OCR，可能漏识别。没有内置大模型、自动键鼠接管或云同步。Quicker 动作需本机另有协议处理器，且须在确认框中手动同意。尚未验证所有系统版本的听写、实时窗口观察及跨应用快捷键。
+这是开发预览版。标准构建使用规则匹配，离线测试构建额外内置中文向量模型。图片使用本机 OCR，可能漏识别。标准构建不带大模型。本地实验构建可选用 LiteRT-LM 和 Gemma 4 E2B，模型权重不随源码发布。没有自动键鼠接管或云同步。Quicker 动作需本机另有协议处理器，且须在确认框中手动同意。尚未验证所有系统版本的听写、实时窗口观察及跨应用快捷键。
 
 ## Build and test
 
@@ -23,10 +33,34 @@ Use an Apple Silicon Mac with Swift 6 command line tools, macOS 14+ SDK features
 ```sh
 (cd assist && npm ci --ignore-scripts && npm test)
 ./mac/build.sh
+bash tests/watch.sh  # synthetic frames, no capture permissions needed
 open "assist/.build/桐木.app"
 ```
 
 The script builds the native panel, bundles Node and the local MCP tools, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. It does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
+
+## 离线测试构建
+
+在支持的 Mac 上，解压后打开桐木即可。无须安装推理环境，无需登录。语音使用系统听写，屏幕图像由 Tesseract 转成文字。内置的 BGE 只负责中文语义匹配。试试输入「帮我看看散会后谁负责，哪天交」。目前语义匹配仅覆盖两条预设技能，改动技能集合时回退到关键词。普通构建不含聊天模型。
+
+本地对话测试版可在构建前将环境变量 `LITERT_LIB` 指向 LiteRT-LM 0.21.0 的 arm64 动态库。本机开发可在签名前将已有的 `gemma-4-E2B-it.litertlm` 放在应用包的 `Contents/Resources/` 下，或在签名后放在应用同级目录或 `~/Library/Application Support/桐木/Models/`。不要把带权重的本地测试包当作发布包。普通对话接收主动提交的文字和最多三轮简短历史。主动问图会单独传入当次截图与 OCR 参考文字，不拼接历史，也不把图像对话放入历史。模型不接收原始麦克风音频。缺少模型时只提供简单问候与技能提示。运行 `node tests/dialog.mjs "$APP" --live` 检查本地模型，再用 `"$APP/Contents/MacOS/Tongmu" --test-voice` 回放模拟识别结果，不会开启麦克风、扬声器或抓屏。
+
+### 桌面验收
+
+1. 在悬浮窗粘贴「你好」并回车，确认回答保留。再逐键输入 `6-3`，点箭头，确认可以继续输入。空输入按回车不清除回答。
+2. 点击麦克风，检查系统权限提示和「在听」状态。点方块后应恢复输入框。输入 `/语音自检`，本地合成语音「请问三加五等于几」送入系统识别器，核对转写及回答。自检不打开麦克风，也不测试外放。
+3. 输入 `/收音自检` 会用系统当前输出播放一句测试算式，再用默认麦克风判断能否识别它，自动结束。使用耳机或静音时这个测试可能收不到声音，不能据此判定硬件损坏。
+4. 验收真人对话时，在安静环境中说完一句，停顿后不点停止，等到语音回复开始再插话。检查是否接上新问题、有没有把外放识别成新问题。按 Esc 后确认麦克风已释放。
+
+以下仅供开发者复现。使用 experiments/router/README.md 指定的两个模型文件、onnxruntime-web@1.23.2 与 @huggingface/tokenizers@0.3.0 的 npm 包目录，以及微软 onnxruntime v1.23.2 源码根目录的 LICENSE 和 ThirdPartyNotices.txt。打包脚本核对文件校验值并预计算示例向量，避免每次启动都编码 19 条参考文本。
+
+```sh
+export EMBEDDED_ROUTER="$PWD/assist/.build/embedded"
+node assist/router/pack.mjs "$MODEL_DIR" "$ORT_WEB_DIR" "$TOKENIZERS_DIR" "$NOTICES_DIR" "$EMBEDDED_ROUTER"
+bash mac/package.sh
+```
+
+打包会在新的 release 子目录构建 App 和 ZIP，将 ZIP 解压到隔离目录进行检查。通过后再使用。仅为本地预览，未公证。发布前必须复核模型转换版本、分词器和依赖的许可与声明。共享推理模块使用单线程 WebAssembly，宿主需提供本地资源读取接口，桌面窗口、音频与权限交互仍需逐平台实现。只有 Apple Silicon Mac 通过本地测试。
 
 ## Optional Python tool
 
@@ -38,7 +72,14 @@ printf '会议纪要\n会议时间：周六\n参会人员：甲\n会议议题：
 
 It delegates to the same JSONL checker as the app and returns the missing field 截止日期. It uses the two bundled workflows only. It does not load desktop preferences or start the old agent service.
 
+## Local replay
+
+The test generates a synthetic minute of reading, scrolling and typing, and compares the prior exact JPEG comparison at 2-second intervals with the current policy at 0.5-second intervals. Counts are OCR candidates assuming no backlog. Two synthetic Chinese documents then pass through real local OCR in a shared process. No live screen or microphone input is used. The timing and thresholds are engineering defaults, not an accuracy or battery benchmark.
+
 ## Credits
+
+- [Open Skydive](https://github.com/Rikinshah787/open-skydive/blob/main/src/capture.rs) — adapted grayscale signature and absolute differences for local form changes. [MIT](vendor/OpenSkydive/LICENSE).
+- [Marigold](https://github.com/whoisjson0/marigold/blob/main/Sources/Marigold/Gate/SalienceGate.swift) — adapted settle time and minimum trigger interval for a selected window. [MIT](vendor/Marigold/LICENSE).
 
 - [OpenQuack](https://github.com/larryxiao/openquack/blob/fc695f453e36ed52c2b9742c815d54f92c13d1eb/Sources/OpenQuackApp/RecordingOverlay.swift) — adapted NSPanel setup and screen positioning in mac/FloatPanel.swift. [MIT](vendor/OpenQuack/LICENSE).
 - [HotKey](https://github.com/soffes/HotKey/tree/v0.2.1) — vendored Swift sources with an explicit retroactive conformance annotation for Swift 6. [MIT](vendor/HotKey/LICENSE).

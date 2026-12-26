@@ -1,115 +1,338 @@
 import AppKit
 import ScreenCaptureKit
-import CoreImage
-import Speech
-import AVFoundation
+import ImageIO
 
-final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamOutput, SCStreamDelegate {
+final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDelegate {
     private var stream: SCStream?
+    private var sourceWindow:(SCContentFilter,SCStreamConfiguration)?
+    private var pendingRead=0
+    var cancelled:(()->Void)?
+    func readCurrent(){
+        guard let (filter,c)=sourceWindow else{cancelled?();return}
+        pendingRead+=1
+        let key=session,read=pendingRead
+        capture(filter,c,session:key,read:read)
+    }
+    // A newly presented window can have a nil or entirely uniform first
+    // frame. Retry only that window, without extending the original grant.
+    private func capture(_ filter:SCContentFilter,_ config:SCStreamConfiguration,
+                         session key:Int,read:Int?=nil,retries:Int=2){
+        SCScreenshotManager.captureImage(contentFilter:filter,configuration:config){[weak self] image,error in
+            let data=image.flatMap{WindowSampler.hasContent($0) ? WindowSampler.jpeg($0):nil}
+            let reason=error.map{"截图失败（"+String(($0 as NSError).code)+"），请重新选窗"} ?? "画面为空，请确认窗口已显示"
+            DispatchQueue.main.async{
+                guard let self,self.session==key,read.map({$0==self.pendingRead}) ?? self.waiting else{return}
+                if data==nil,retries>0 {
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.25){[weak self] in
+                        guard let self,self.session==key,read.map({$0==self.pendingRead}) ?? self.waiting else{return}
+                        self.capture(filter,config,session:key,read:read,retries:retries-1)
+                    }
+                    return
+                }
+                if read==nil {self.finishSelection()}
+                if let data {self.snapshot?(data)}else{self.stop(self.wantsDisplay ? "未能读取屏幕，请检查共享权限或重试":reason)}
+            }
+        }
+    }
+    func abortPick(){pendingRead+=1;if waiting {session+=1;finishSelection()}}
     private lazy var picker = SCContentSharingPicker.shared
     private var waiting = false
-    private lazy var ci = CIContext(options:[.useSoftwareRenderer:true])
-    private let queue = DispatchQueue(label:"studio.ocr")
-    private var lastData: Data?
-    var frame: ((Data)->Void)?
+    private var single = true
+    private var wantsDisplay = false
+    private var displayDeadline:DispatchWorkItem?
+    private func boundDisplayRead(_ key:Int){
+        displayDeadline?.cancel()
+        let task=DispatchWorkItem{[weak self] in
+            guard let self,self.waiting,self.session==key else{return}
+            self.stop("读取屏幕超时，请重试")
+        }
+        displayDeadline=task
+        DispatchQueue.main.asyncAfter(deadline:.now()+8,execute:task)
+    }
+    // Only voice questions about the screen enter this path. A deliberate
+    // single-window follow always wins. No standing capture or system audio.
+    func readDisplay(){
+        guard stream==nil,!waiting else{cancelled?();return}
+        single=true;wantsDisplay=true;waiting=true;session+=1
+        let key=session
+        guard CGPreflightScreenCaptureAccess() else{systemPicker();return}
+        boundDisplayRead(key)
+        let screen=NSScreen.screens.first{$0.frame.contains(NSEvent.mouseLocation)} ?? NSScreen.main
+        guard let id=(screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else{
+            stop("未找到当前显示器");return
+        }
+        SCShareableContent.getExcludingDesktopWindows(false,onScreenWindowsOnly:true){[weak self] content,_ in
+            DispatchQueue.main.async{
+                guard let self,self.waiting,self.session==key else{return}
+                guard let content,let screen=content.displays.first(where:{$0.displayID==id}) else{
+                    self.stop("无法读取当前显示器，请重新选择");return
+                }
+                let own=content.applications.filter{$0.processID==ProcessInfo.processInfo.processIdentifier}
+                let filter=SCContentFilter(display:screen,excludingApplications:own,exceptingWindows:[])
+                self.begin(filter,display:screen)
+            }
+        }
+    }
+    private var timeout: DispatchWorkItem?
+    private var session = 0
+    private(set) var target:MarkTarget?
+    var snapshot: ((Data)->Void)?
+    private var sampler: WindowSampler?
+    private(set) var revision = 0
+    var frame: ((Int,Data)->Void)?
+    func acknowledge(_ id:Int) {sampler?.acknowledge(id)}
     var status: ((Bool,String)->Void)?
-    func select() {
-        if stream != nil || waiting { stop(); return }
+    @available(macOS 14.4,*)
+    func probe(_ window:NSWindow){
+        guard stream==nil,!waiting else{cancelled?();return}
+        single=true;wantsDisplay=false;session+=1;waiting=true
+        let key=session
+        SCShareableContent.getCurrentProcessShareableContent { [weak self,weak window] content,_ in
+            DispatchQueue.main.async {
+                guard let self,self.waiting,self.session==key else{return}
+                guard let window,window.isVisible,
+                      let w=content?.windows.first(where:{Int($0.windowID)==window.windowNumber}) else{
+                    self.stop("未能获取自检窗口");return
+                }
+                self.begin(SCContentFilter(desktopIndependentWindow:w),selected:w)
+            }
+        }
+    }
+    func select(once:Bool) {
+        guard stream==nil,!waiting else{return}
+        single=once;wantsDisplay=false
+        session+=1
         waiting = true
+        // Only an explicit click can enter this path. Never request broad access.
+        if CGPreflightScreenCaptureAccess(){
+            let key=session
+            SCShareableContent.getExcludingDesktopWindows(true,onScreenWindowsOnly:true){[weak self] content,_ in
+                DispatchQueue.main.async {
+                    guard let self,self.waiting,self.session==key else{return}
+                    let windows=(content?.windows ?? []).filter{
+                        $0.windowLayer==0 && $0.owningApplication != nil &&
+                        $0.owningApplication?.processID != ProcessInfo.processInfo.processIdentifier &&
+                        $0.frame.width>80 && $0.frame.height>60
+                    }
+                    if windows.isEmpty {self.systemPicker();return}
+                    let menu=NSMenu()
+                    menu.addItem(withTitle:once ? "检查一个窗口":"跟随一个窗口 · 10 分钟",action:nil,keyEquivalent:"")
+                    menu.addItem(.separator())
+                    for (index,window) in windows.enumerated(){
+                        let name=window.owningApplication?.applicationName ?? ""
+                        let title=(window.title ?? "").replacingOccurrences(of:"\n",with:" ")
+                        let label=String((name+" · "+(title.isEmpty ? "窗口 \(index+1)":title)).prefix(46))
+                        let item=menu.addItem(withTitle:label,action:#selector(self.pick(_:)),keyEquivalent:"")
+                        item.target=self;item.representedObject=window
+                    }
+                    menu.addItem(.separator())
+                    menu.addItem(withTitle:"使用系统选择器…",action:#selector(self.useSystem),keyEquivalent:"").target=self
+                    if !menu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil), self.session==key {
+                        self.waiting=false;self.cancelled?()
+                    }
+                }
+            }
+        }else{systemPicker()}
+    }
+    @objc private func useSystem(){if waiting{systemPicker()}}
+    @objc private func pick(_ item:NSMenuItem){
+        guard waiting,let window=item.representedObject as? SCWindow else{return}
+        begin(SCContentFilter(desktopIndependentWindow:window),selected:window)
+    }
+    private func systemPicker(){
         var config = SCContentSharingPickerConfiguration()
-        config.allowedPickerModes = [.singleWindow]
+        config.allowedPickerModes = wantsDisplay ? [.singleDisplay]:[.singleWindow]
         config.excludedBundleIDs = [Bundle.main.bundleIdentifier ?? "local.tongmu.mini"]
         config.allowsChangingSelectedContent = false
         picker.defaultConfiguration = config
         picker.add(self)
         picker.isActive = true
-        picker.present()
+        NSApp.activate(ignoringOtherApps:true)
+        picker.present(using:wantsDisplay ? .display:.window)
+    }
+    private func finishSelection(){
+        displayDeadline?.cancel();displayDeadline=nil
+        waiting=false
+        picker.remove(self)
+        picker.isActive=false
     }
     func stop(_ message:String = "") {
+        session+=1; timeout?.cancel();timeout=nil
         let old = stream
-        stream = nil; waiting = false
+        stream = nil;sourceWindow=nil
         old?.stopCapture { _ in }
-        picker.remove(self); picker.isActive = false
-        queue.async { self.lastData=nil }
+        finishSelection()
+        sampler?.stop();sampler=nil;revision=0
         status?(false,message)
     }
     func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        DispatchQueue.main.async { if self.waiting { self.stop() } }
+        DispatchQueue.main.async { if self.waiting { self.finishSelection();self.cancelled?() } }
     }
     func contentSharingPickerStartDidFailWithError(_ error: Error) {
-        DispatchQueue.main.async { self.stop("未能打开窗口选择器") }
+        DispatchQueue.main.async { if self.waiting {self.stop("未能打开共享选择器")} }
     }
     func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
-        DispatchQueue.main.async {
-            guard self.waiting, filter.style == .window else { self.stop();return }
-            self.waiting=false
-            let c = SCStreamConfiguration(), r=filter.contentRect
-            let ratio = min(2,1600/max(1,r.width),1400/max(1,r.height))
-            c.width=max(2,Int(r.width*ratio)/2*2); c.height=max(2,Int(r.height*ratio)/2*2)
-            c.capturesAudio=false; c.showsCursor=false; c.queueDepth=3
-            c.minimumFrameInterval=CMTime(value:2,timescale:1)
-            c.pixelFormat=kCVPixelFormatType_32BGRA
-            let s=SCStream(filter:filter,configuration:c,delegate:self)
-            self.stream=s
-            do {
-                try s.addStreamOutput(self,type:.screen,sampleHandlerQueue:self.queue)
-                s.startCapture { error in DispatchQueue.main.async {
-                    guard self.stream === s else { return }
-                    if error != nil { self.stop("无法读取所选窗口");return }
-                    self.status?(true,"")
-                }}
-            } catch { self.stop("窗口观察未开启") }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else{return}
+            self.begin(filter)
         }
+    }
+    private func begin(_ filter:SCContentFilter,selected:SCWindow?=nil,display:SCDisplay?=nil){
+        guard waiting else{return}
+        guard filter.style == (wantsDisplay ? .display:.window) else {stop("共享范围不符，请重新选择");return}
+        let c = SCStreamConfiguration(), r=filter.contentRect
+        var chosen=selected
+        if #available(macOS 15.2,*),chosen==nil,filter.includedWindows.count==1 {chosen=filter.includedWindows.first}
+        target=nil
+        if wantsDisplay {
+            var actual=display
+            if #available(macOS 15.2,*),actual==nil,filter.includedDisplays.count==1 {
+                actual=filter.includedDisplays.first
+            }
+            if let screen=actual {
+                let rect=CGDisplayBounds(screen.displayID)
+                if abs(rect.width-r.width)<2,abs(rect.height-r.height)<2 {
+                    target=MarkTarget(id:kCGNullWindowID,bounds:rect,display:screen.displayID)
+                }
+            }
+        }else if let w=chosen,abs(w.frame.width-r.width)<2,abs(w.frame.height-r.height)<2 {
+            target=MarkTarget(id:w.windowID,bounds:w.frame)
+        }
+        c.ignoreShadowsSingleWindow=true
+        let ratio = min(2,1600/max(1,r.width),1400/max(1,r.height))
+        c.width=max(2,Int(r.width*ratio)/2*2); c.height=max(2,Int(r.height*ratio)/2*2)
+        c.capturesAudio=false; c.showsCursor=false; c.queueDepth=3
+        c.minimumFrameInterval=CMTime(value:1,timescale:2)
+        c.pixelFormat=kCVPixelFormatType_32BGRA
+        let key=self.session
+        if self.single {
+            // This path never starts an SCStream.
+            if wantsDisplay {boundDisplayRead(key)}
+            capture(filter,c,session:key,retries:wantsDisplay ? 0:2)
+            return
+        }
+        self.waiting=false;sourceWindow=(filter,c)
+        let s=SCStream(filter:filter,configuration:c,delegate:self)
+        self.stream=s
+        let source=WindowSampler()
+        self.sampler=source
+        source.changed={ [weak self,weak source] id in
+            DispatchQueue.main.async {guard let self,let source,self.sampler === source else{return}
+                self.revision=id
+            }
+        }
+        source.output={ [weak self,weak source] id,data in
+            DispatchQueue.main.async {guard let self,let source,self.sampler === source,self.revision==id else{return}
+                self.frame?(id,data)
+            }
+        }
+        do {
+            try s.addStreamOutput(source,type:.screen,sampleHandlerQueue:source.queue)
+            s.startCapture { [weak self] error in DispatchQueue.main.async {
+                guard let self,self.stream === s else { return }
+                if error != nil { self.stop("无法读取所选窗口");return }
+                let timer=DispatchWorkItem{[weak self] in
+                    guard let self,self.session==key else{return}
+                    self.stop()
+                }
+                self.timeout=timer
+                DispatchQueue.main.asyncAfter(wallDeadline:.now()+600,execute:timer)
+                self.status?(true,"")
+            }}
+        } catch { self.stop("窗口观察未开启") }
     }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         DispatchQueue.main.async { if self.stream === stream {self.stop("窗口观察已停止")} }
     }
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, let pixel=sampleBuffer.imageBuffer else{return}
-        let img=CIImage(cvPixelBuffer:pixel)
-        guard let cg=ci.createCGImage(img,from:img.extent),
-              let data=NSBitmapImageRep(cgImage:cg).representation(using:.jpeg,properties:[.compressionFactor:0.84]),
-              data != lastData else{return}
-        lastData=data
-        DispatchQueue.main.async { if self.stream === stream {self.frame?(data)} }
-    }
 }
-final class Voice {
-    private lazy var engine=AVAudioEngine()
-    private var task:SFSpeechRecognitionTask?
-    private var installed=false
-    private var token=0
-    func stop(){
-        token+=1
-        if installed {engine.stop();engine.inputNode.removeTap(onBus:0);installed=false}
-        task?.cancel();task=nil
+
+// Each selected window owns an independent sampler. Only the most recent
+// candidate buffer is retained, including when the window goes static.
+final class WindowSampler: NSObject, SCStreamOutput {
+    let queue = DispatchQueue(label:"studio.frames",qos:.utility)
+    private var policy = WatchPolicy()
+    private var pending: CVPixelBuffer?
+    private var timer: DispatchWorkItem?
+    private var revision = 0
+    static func hasContent(_ image:CGImage)->Bool{
+        guard image.width>12,image.height>12,
+              let c=CGContext(data:nil,width:96,height:64,bitsPerComponent:8,bytesPerRow:96,
+                              space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue),
+              let raw=c.data else{return false}
+        c.interpolationQuality = .high
+        c.draw(image,in:CGRect(x:0,y:0,width:96,height:64))
+        let samples=UnsafeBufferPointer(start:raw.assumingMemoryBound(to:UInt8.self),count:96*64)
+        return Int(samples.max()!)-Int(samples.min()!)>3
     }
-    func begin(started:@escaping()->Void,_ result:@escaping(String,Bool)->Void){
-        stop();let key=token
-        SFSpeechRecognizer.requestAuthorization { state in
-            DispatchQueue.main.async {
-                guard key==self.token else{return}
-                guard state == .authorized else{result("未开启语音识别",true);return}
-                AVCaptureDevice.requestAccess(for:.audio) { ok in DispatchQueue.main.async {
-                    guard self.token==key else{return}
-                    guard ok, let r=SFSpeechRecognizer(locale:Locale(identifier:"zh-CN")),r.supportsOnDeviceRecognition,r.isAvailable else{result("本机中文听写暂不可用",true);return}
-                    self.engine=AVAudioEngine()
-                    let input=self.engine.inputNode,fmt=input.outputFormat(forBus:0)
-                    guard fmt.sampleRate>0,fmt.channelCount>0 else{result("未检测到麦克风",true);return}
-                    let req=SFSpeechAudioBufferRecognitionRequest()
-                    req.requiresOnDeviceRecognition=true; req.shouldReportPartialResults=true
-                    input.installTap(onBus:0,bufferSize:1024,format:fmt){buffer,_ in req.append(buffer)}
-                    self.installed=true
-                    do{try self.engine.start()}catch{self.stop();result("听写启动失败",true);return}
-                    started()
-                    self.task=r.recognitionTask(with:req){res,err in DispatchQueue.main.async{
-                        guard key==self.token else{return}
-                        if let res=res{result(res.bestTranscription.formattedString,false)}
-                        if err != nil || res?.isFinal == true {self.stop();result("",true)}
-                    }}
-                    DispatchQueue.main.asyncAfter(deadline:.now()+45){if self.token==key{self.stop();result("",true)}}
-                }}
-            }
+    static func jpeg(_ pixel: CVPixelBuffer) -> Data? {
+        guard CVPixelBufferGetPixelFormatType(pixel)==kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(pixel,.readOnly)==kCVReturnSuccess else{return nil}
+        defer {CVPixelBufferUnlockBaseAddress(pixel,.readOnly)}
+        guard let data=CVPixelBufferGetBaseAddress(pixel),
+              let context=CGContext(data:data,width:CVPixelBufferGetWidth(pixel),height:CVPixelBufferGetHeight(pixel),
+                 bitsPerComponent:8,bytesPerRow:CVPixelBufferGetBytesPerRow(pixel),space:CGColorSpaceCreateDeviceRGB(),
+                 bitmapInfo:CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+              let image=context.makeImage() else{return nil}
+        return jpeg(image)
+    }
+    static func jpeg(_ image:CGImage)->Data? {
+        let bytes=NSMutableData()
+        guard let dest=CGImageDestinationCreateWithData(bytes,"public.jpeg" as CFString,1,nil) else{return nil}
+        CGImageDestinationAddImage(dest,image,[kCGImageDestinationLossyCompressionQuality:0.84] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else{return nil}
+        return bytes as Data
+    }
+    var changed: ((Int)->Void)?
+    var output: ((Int,Data)->Void)?
+
+    func stop() {
+        queue.async {
+            self.timer?.cancel()
+            self.timer=nil
+            self.pending=nil
+            self.policy=WatchPolicy()
         }
+    }
+
+    func stream(_ stream:SCStream,didOutputSampleBuffer buffer:CMSampleBuffer,of type:SCStreamOutputType){
+        guard type == .screen,buffer.isValid,let pixel=buffer.imageBuffer,
+              let attachments=CMSampleBufferGetSampleAttachmentsArray(buffer,createIfNecessary:false)
+                  as? [[SCStreamFrameInfo:Any]],
+              let raw=attachments.first?[.status] as? Int,SCFrameStatus(rawValue:raw) == .complete else{return}
+        accept(pixel)
+    }
+
+    func accept(_ pixel:CVPixelBuffer) {
+        guard let signature=ScreenPrint(pixel:pixel),
+              policy.change(signature,at:ProcessInfo.processInfo.systemUptime) else{return}
+        revision += 1
+        let id=revision
+        changed?(id)
+        timer?.cancel()
+        pending=nil
+        guard policy.due != nil else{return}
+        pending=pixel
+        schedule(id)
+    }
+
+    private func schedule(_ id:Int) {
+        guard let due=policy.due else{return}
+        let task=DispatchWorkItem{[weak self] in
+            guard let self,self.revision==id,let pixel=self.pending else{return}
+            guard self.policy.fire(at:ProcessInfo.processInfo.systemUptime) else {
+                self.schedule(id)
+                return
+            }
+            self.pending=nil
+            self.timer=nil
+            guard let data=Self.jpeg(pixel) else{return}
+            self.output?(id,data)
+        }
+        timer=task
+        queue.asyncAfter(deadline:.now()+max(0,due-ProcessInfo.processInfo.systemUptime),execute:task)
+    }
+
+    func acknowledge(_ id:Int) {
+        queue.async {if self.revision==id {self.policy.acknowledge()}}
     }
 }

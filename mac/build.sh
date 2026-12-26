@@ -33,23 +33,41 @@ const images=items.map((id,i)=>{
 })
 writeFileSync(target,chunk('icns',Buffer.concat(images)))
 ICNS
+cp vendor/Marigold/LICENSE "$res/Marigold-LICENSE"
+cp vendor/OpenSkydive/LICENSE "$res/OpenSkydive-LICENSE"
 cp LICENSE "$res/LICENSE"
 cp vendor/HotKey/LICENSE "$res/HotKey-LICENSE"
 cp vendor/OpenQuack/LICENSE "$res/OpenQuack-LICENSE"
 cp mac/Info.plist "$out/Contents/"
 node --input-type=module -e "import {DEFAULTS} from './studio-model.mjs';console.log(JSON.stringify(DEFAULTS))" > "$res/samples.json"
 cp match.mjs studio-model.mjs "$res/"
-cp assist/{hub,desktop,vision}.mjs assist/package.json "$res/assist/"
+cp assist/{hub,desktop,vision,chat}.mjs assist/package.json "$res/assist/"
+# Explicit test build. Do not leave a stale model in a standard build.
+if [[ -n "${EMBEDDED_ROUTER:-}" ]]; then
+ test -s "$EMBEDDED_ROUTER/assets/refs.json"
+ mkdir -p "$res/assist/router"
+ /usr/bin/rsync -a "$EMBEDDED_ROUTER/" "$res/assist/router/"
+elif [[ -e "$res/assist/router" ]]; then
+ echo "Choose a fresh output directory for a build without the router" >&2
+ exit 1
+fi
 cp -R assist/guides "$res/assist/"
 for code in chi_sim eng; do
  cp "assist/node_modules/@tesseract.js-data/$code/4.0.0_best_int/$code.traineddata.gz" "$res/assist/.build/data/"
 done
 if [ ! -e "$res/assist/node_modules" ]; then
  mkdir -p "$res/assist/node_modules"
- /usr/bin/rsync -a --exclude='.bin' --exclude='*.traineddata.gz' assist/node_modules/ "$res/assist/node_modules/"
+ # The Node OCR worker may select either core. Only omit the inlined browser copies.
+ /usr/bin/rsync -a --exclude='.bin' --exclude='*.traineddata.gz' \
+  --exclude='*.map' --exclude='*.d.ts' --exclude='*.d.cts' --exclude='*.d.mts' \
+  --exclude='/tesseract.js-core/*.wasm.js' --exclude='/tesseract.js/dist/' \
+  --exclude='/.package-lock.json' assist/node_modules/ "$res/assist/node_modules/"
 fi
 if [ ! -e "$out/Contents/MacOS/node" ]; then cp "$(command -v node)" "$out/Contents/MacOS/node";fi
-swiftc -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 mac/*.swift vendor/HotKey/*.swift -o "$out/Contents/MacOS/Tongmu"
+if [[ -n "${LITERT_LIB:-}" ]]; then
+ bash mac/build-chat.sh "$out/Contents"
+fi
+swiftc -O -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 mac/*.swift vendor/HotKey/*.swift -o "$out/Contents/MacOS/Tongmu"
 codesign --force -s - "$out/Contents/MacOS/node"
 codesign --force -s - "$out"
 codesign --verify --deep --strict "$out"

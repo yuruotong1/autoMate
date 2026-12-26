@@ -6,12 +6,21 @@ final class FloatPanel:NSPanel {
     override var canBecomeMain:Bool {false}
     override var canBecomeKey:Bool {true}
 
-    static func make(model:Assistant,edit:@escaping()->Void)->FloatPanel {
-        let host=NSHostingView(rootView:Mini(model:model,edit:edit))
+    var openMenu:(()->Void)?
+    override func sendEvent(_ event:NSEvent){
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)){
+            openMenu?()
+            return
+        }
+        super.sendEvent(event)
+    }
+    static func make(model:Assistant,showMenu:@escaping()->Void)->FloatPanel {
+        let host=NSHostingView(rootView:Mini(model:model,showMenu:showMenu))
         host.sizingOptions=[]
         host.frame=NSRect(origin:.zero,size:model.miniSize)
         let panel=FloatPanel(contentRect:host.frame,styleMask:[.borderless,.nonactivatingPanel],
                              backing:.buffered,defer:false)
+        panel.openMenu=showMenu
         panel.contentView=host
         panel.isOpaque=false
         panel.backgroundColor = .clear

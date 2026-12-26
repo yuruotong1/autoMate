@@ -1,0 +1,189 @@
+{
+  "warmMs": {
+    "apple": {
+      "encoder": "NLEmbedding zh 1",
+      "dimension": 640,
+      "setupMs": 105.0932083427906,
+      "firstMs": 2.7347916960716248,
+      "warmRuns": 320,
+      "median": 3.681916654109955,
+      "p95": 5.7718333303928375,
+      "calls": 23
+    },
+    "bge": {
+      "encoder": "bge-small-zh-v1.5 ONNX quantized, CPU x2",
+      "dimension": 512,
+      "setupMs": 58.95741602778435,
+      "firstMs": 3.4842080175876617,
+      "warmRuns": 320,
+      "median": 1.069916993379593,
+      "p95": 1.7442089915275574,
+      "calls": 23
+    }
+  },
+  "processStartMs": {
+    "samples": [
+      100.419333,
+      98.68462500000001,
+      98.19354200000004,
+      98.77004199999999,
+      100.45166599999999,
+      99.22741700000006,
+      97.96995800000002
+    ],
+    "median": 98.77004199999999
+  },
+  "ocr": {
+    "screen": {
+      "samples": 32,
+      "passedGate": 19,
+      "counts": {
+        "keyword": {
+          "correct": 6,
+          "missed": 10,
+          "wrong": 0,
+          "falseAlarm": 11
+        },
+        "rule": {
+          "correct": 10,
+          "missed": 6,
+          "wrong": 0,
+          "falseAlarm": 2
+        },
+        "routed": {
+          "correct": 16,
+          "missed": 0,
+          "wrong": 0,
+          "falseAlarm": 2
+        },
+        "semantic": {
+          "correct": 16,
+          "missed": 0,
+          "wrong": 0,
+          "falseAlarm": 12
+        },
+        "verified": {
+          "correct": 16,
+          "missed": 0,
+          "wrong": 0,
+          "falseAlarm": 2
+        },
+        "top": {
+          "correct": 16,
+          "missed": 0,
+          "wrong": 0,
+          "falseAlarm": 16
+        }
+      },
+      "replayOnly": {
+        "startupMs": 207.93099999999998,
+        "ocrFirst": 248.46187499999996,
+        "fromFirstModelCall": 179.67154199999982,
+        "median": 78.08950000000004,
+        "p95": 179.67154199999982,
+        "max": 248.93279199999995,
+        "calls": 7,
+        "keyword": {
+          "correct": 6,
+          "miss": 10,
+          "wrong": 0,
+          "falseAlarm": 11
+        },
+        "rule": {
+          "correct": 10,
+          "miss": 6,
+          "wrong": 0,
+          "falseAlarm": 2
+        },
+        "routed": {
+          "correct": 16,
+          "miss": 0,
+          "wrong": 0,
+          "falseAlarm": 2
+        }
+      },
+      "verifiedErrors": [
+        20,
+        30
+      ]
+    },
+    "hard": {
+      "samples": 16,
+      "passedGate": 12,
+      "counts": {
+        "keyword": {
+          "correct": 2,
+          "missed": 6,
+          "wrong": 0,
+          "falseAlarm": 5
+        },
+        "rule": {
+          "correct": 1,
+          "missed": 7,
+          "wrong": 0,
+          "falseAlarm": 6
+        },
+        "routed": {
+          "correct": 5,
+          "missed": 3,
+          "wrong": 0,
+          "falseAlarm": 6
+        },
+        "semantic": {
+          "correct": 7,
+          "missed": 0,
+          "wrong": 1,
+          "falseAlarm": 6
+        },
+        "verified": {
+          "correct": 5,
+          "missed": 3,
+          "wrong": 0,
+          "falseAlarm": 4
+        },
+        "top": {
+          "correct": 7,
+          "missed": 0,
+          "wrong": 1,
+          "falseAlarm": 8
+        }
+      },
+      "replayOnly": {
+        "startupMs": 193.40437500000002,
+        "ocrFirst": 299.11804199999995,
+        "fromFirstModelCall": 223.7495419999999,
+        "median": 87.09954200000016,
+        "p95": 299.535209,
+        "max": 299.535209,
+        "calls": 5,
+        "keyword": {
+          "correct": 2,
+          "miss": 6,
+          "wrong": 0,
+          "falseAlarm": 5
+        },
+        "rule": {
+          "correct": 1,
+          "miss": 7,
+          "wrong": 0,
+          "falseAlarm": 6
+        },
+        "routed": {
+          "correct": 5,
+          "miss": 3,
+          "wrong": 0,
+          "falseAlarm": 6
+        }
+      },
+      "verifiedErrors": [
+        3,
+        5,
+        6,
+        8,
+        9,
+        10,
+        14
+      ]
+    }
+  }
+}
