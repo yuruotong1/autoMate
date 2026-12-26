@@ -1,182 +1,45 @@
-# autoMate
+# <img src="imgs/logo.png" width="32" alt=""> autoMate · 桐木
 
-> **A smart NAS for AI.** Notes · files · reminders · memory · 40+ tools.
-> Plug it into OpenClaw / Claude Desktop / Cursor / Cline as a tool
-> source, or use it standalone via its built-in web chat.
+A small, local macOS workflow assistant. Click the floating icon, type a task, and check one step at a time.
 
-```
-   ┌─ OpenClaw ─────┐                      ┌─ notes / memory ── survives every chat
-   ├─ Claude Desktop├──── MCP ────┐        ├─ files ─────────── your file vault (NAS)
-   ├─ Cursor / Cline├──── HTTP ───┤        ├─ reminders ─────── push to your phone
-   ├─ Kimi / GPT    ├──── bridge ─┤        ├─ memory ────────── cross-session facts
-   └─ your scripts  ┘             │        ├─ search.find ───── BM25 over notes+files
-                                  ▼        │
-                          ┌──────────────────┐    ┌─ shell · script · browser
-                          │     autoMate     │ ── ┤  desktop · 31 SaaS APIs
-                          │  (your machine)  │    └─ your real Chrome (extension)
-                          └────────┬─────────┘
-                                   ▼
-                          ~/.automate/  · SQLite + Fernet
-```
+**Desktop preview · Apple Silicon · macOS 14+**. This branch replaces the v4 server. For the original web chat, notes, files, reminders, MCP server and setup guides, see [the v4.6.0 snapshot](https://github.com/yuruotong1/autoMate/tree/backup/pre-desktop-20261226). Older releases still contain the previous software. This preview does not migrate, read, or delete your old data.
 
-## What's the deal
+## 先试一次
 
-Every AI vendor wants to be your chat tool. Most can call tools.
-**None of them remember anything across vendors, store your files, or
-ping your phone when something matters.**
+点击蓝色「A」悬浮图标，输入「核对会议纪要」，按回车。第一步会提示核对会议时间。点提示看说明，点「下一步」检查待办，点「完成」收起。按 Esc 可以暂时收起并保留本次草稿。
 
-autoMate is the layer behind the chat: a warehouse you own. Pick a
-chat client you like (OpenClaw for IM, Claude Desktop for serious
-work, Cursor for code), point it at autoMate via MCP, and **that
-client** can write into your notes, drop files, schedule reminders,
-search your library, and call your real-world tools — and tomorrow's
-client can read all of it back the same way.
+- 点「…」选择技能或打开编辑器。每个步骤可填说明、必填字段、标准和本地附件路径。附件仅供手动打开查看。
+- 用 ⌥ 空格呼出助手。如有快捷键冲突，点菜单栏图标。右键菜单栏图标可隐藏或退出。
+- 点击麦克风才请求授权，中文听写依赖系统的本地语音识别支持。停止后先核对文字，再手动提交。
+- 「选择窗口并持续观察」只处理你选中的一个窗口。观察时菜单栏会显示状态，收起面板不会停止观察。可从菜单栏右键停止。
+- 两个内置样例是测试记录预审和会议纪要检查。按关键词匹配技能，按每行一个「字段名：值」核对缺项。人工点「下一步」只切换提示，不代表验收通过。
 
-## Two ways to use it
+这是开发预览版。文字路径使用规则匹配，图片路径使用本机 OCR，可能漏识别。没有内置大模型、自动键鼠接管或云同步。Quicker 动作需本机另有协议处理器，且须在确认框中手动同意。尚未验证所有系统版本的听写、实时窗口观察及跨应用快捷键。
 
-| Mode | Who's the brain | When |
-|---|---|---|
-| **As a tool inside another AI client** | Your client (OpenClaw / Claude / Cursor / ...) | Most use cases — IM, coding, research |
-| **Standalone via autoMate's web chat** | autoMate's own agent loop | Quick local queries, no other client |
+## Build and test
 
-Same backend. Same data. Pick the entry point.
+Use an Apple Silicon Mac with Swift 6 command line tools, macOS 14+ SDK features, native arm64 Node.js 22+ and npm. Run from the repository root.
 
-## Connecting to OpenClaw / Claude Desktop / Cursor / Cline (v4.5.7)
-
-After install, open **Settings → Connect to AI clients** and click
-**"Copy install text"**. You get a single markdown blob with the
-URL + token already filled in, and per-client sections for OpenClaw,
-Claude Desktop, Cursor, Cline, generic MCP, and non-MCP gateways.
-
-Three ways to use it:
-
-- Read it and edit your client's config file by hand.
-- **Paste it into another AI** — "Cursor, here's autoMate, set it up
-  for me." The text is written so an AI reader can find the right
-  section and edit the right config.
-- For OpenClaw specifically, paste into your OpenClaw config under
-  `bundle-mcp` — the section spells it out.
-
-After the client picks up the new server, it gets all autoMate's
-tools (`search.find`, `notes.read`, `files.list`, `audio.transcribe`,
-...) plus a top-level `automate` tool that runs autoMate's own
-agent loop on demand.
-
-See [docs/channels.md](./docs/channels.md) for details.
-
-## Install
-
-| Path | Get | When |
-|---|---|---|
-| `pip install automate-hub` | Python package | Have Python, want it small |
-| Standalone binary (Win / macOS / Linux) | [Releases](https://github.com/yuruotong1/autoMate/releases/latest) | No Python, double-click |
-| Docker | `docker run -p 8765:8765 ghcr.io/yuruotong1/automate:latest` | Headless box / NAS |
-| Browser extension | [`extension/`](./extension/) | Drive your real Chrome |
-| Phone (PWA) | Open the hub URL in mobile Chrome / Safari → Add to Home Screen | iOS or Android, no app store |
-
-After install:
-
-```bash
-automate          # double-click on Windows/macOS does the same thing
+```sh
+(cd assist && npm ci --ignore-scripts && npm test)
+./mac/build.sh
+open "assist/.build/桐木.app"
 ```
 
-Browser opens to `http://127.0.0.1:8765`. The wizard walks you through
-picking a model, pasting a key, and (optionally) wiring up an AI client.
+The script builds the native panel, bundles Node and the local MCP tools, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. It does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
 
-## What's in the box
+## Optional Python tool
 
-**Personal data**
-- `notes.*` — markdown documents with tags, search, pinning
-- `files.*` — content-addressed blob vault, deduplication, **configurable storage path** (point it at an external SSD or NAS mount)
-- `search.find` — Coze-style hybrid retrieval (SQLite FTS5 BM25) across notes + files in one call
-- `reminders.*` — scheduler thread fires Web Push to your PWA
-- `memory.*` — long-term key-value facts that any AI can read/write
-- `audio.transcribe` — voice → text via Tencent ASR / OpenAI Whisper, with custom vocabulary mined from your notes (Pro tier)
+The small Python adapter reuses the v4 ToolRegistry with just one read-only tool, workflow.inspect. With Python 3.10+ and the Node dependencies installed, run:
 
-**Local executors**
-- `shell.*`, `script.*` (Python/Bash/Node), `desktop.*` (pyautogui)
-- `browser.*` (Playwright, fresh Chromium tab)
-- `bx.*` (your real browser via the [Chrome extension](./extension/README.md))
-
-**SaaS integrations** — 31 platforms: GitHub · GitLab · Gitee · Notion ·
-Slack · Linear · Jira · Confluence · Trello · Asana · Monday.com · HubSpot ·
-Airtable · Stripe · Shopify · Telegram · Discord · MS Teams · Zoom ·
-Twitter/X · SendGrid · Mailchimp · Twilio · Sentry · 飞书 · 钉钉 · 企业微信 ·
-微信公众号 · 微博 · 语雀 · 高德地图.
-
-**LLM providers** — 25 in the catalog: OpenAI · Anthropic · Gemini · xAI Grok ·
-Mistral · Cohere · OpenRouter · Groq · Together · Fireworks · DeepInfra ·
-DeepSeek · Moonshot Kimi · 通义 · 豆包 · GLM · 百川 · Yi · MiniMax · 阶跃 ·
-混元 · 硅基流动 · Ollama · LM Studio · any OpenAI-compatible.
-
-## IM channels (WeChat / Telegram / WhatsApp / ...)
-
-We don't ship per-platform bots ourselves. Run [OpenClaw](https://github.com/openclaw/openclaw)
-alongside autoMate. The **Bots tab** in the SPA walks you through it
-step-by-step:
-
-1. Install OpenClaw + the [openclaw-wechat](https://github.com/freestylefly/openclaw-wechat) plugin
-2. Drop the auto-generated `bundle-mcp` config snippet into `~/.openclaw/openclaw.json5` — autoMate's MCP URL + bearer token are pre-filled
-3. `openclaw config set channels.wechat.*` — apiKey, proxyUrl, webhookHost
-4. `openclaw gateway start` — scan the QR with WeChat
-
-OpenClaw also speaks Telegram / Slack / Discord / Signal / iMessage —
-same step 2 (autoMate as MCP tool source) applies.
-
-The legacy bots in `automate/bots/` (telegram / wechat_oa / wecom) are
-direct-webhook adapters, kept for users who can't run OpenClaw. They
-appear under **Bots → Direct platform webhooks (advanced / legacy)**.
-
-## Project layout
-
-```
-autoMate/
-├─ automate/                 # the package
-│  ├─ server/                # FastAPI app, REST + WS + MCP-over-HTTP
-│  │  └─ mcp_bridge.py       # FastMCP exposure, mounted at /mcp/
-│  ├─ agent/                 # NL → tool-call loop
-│  ├─ providers/             # LLM provider catalog + clients
-│  ├─ tools/                 # shell · script · browser · desktop · bx
-│  │                         # plus notes · files · reminders · memory
-│  │                         # · search · audio
-│  ├─ integrations/          # 31 SaaS connectors
-│  ├─ frontend/              # static SPA — PWA installable
-│  │  └─ local-store.js      # IndexedDB store: notes / memory / files
-│  ├─ channels.py            # external IM gateway bridge
-│  ├─ audio.py               # transcription provider abstraction
-│  ├─ auth.py                # autoMate Cloud session (Pro tier hook)
-│  └─ {notes,files,reminders,memory,push}.py
-├─ extension/                # Chrome MV3 extension
-├─ docs/{channels,cloud,relay,mobile,sync}.md
-├─ Dockerfile
-└─ pyproject.toml
+```sh
+printf '会议纪要\n会议时间：周六\n参会人员：甲\n会议议题：安排\n负责人：乙\n' | python3 -m automate
 ```
 
-## Privacy & safety
+It delegates to the same JSONL checker as the app and returns the missing field 截止日期. It uses the two bundled workflows only. It does not load desktop preferences or start the old agent service.
 
-- Server binds to `127.0.0.1`. Network access is opt-in (`--host 0.0.0.0`).
-- API keys, OAuth tokens, push subscriptions: encrypted with Fernet,
-  key at `~/.automate/secret.key` (chmod 600).
-- LLM calls go directly from autoMate to the provider you chose. Nothing
-  else sees them.
-- The MCP endpoint at `/mcp/` requires a Bearer token. Treat it like a
-  password — anyone with this token can call autoMate's tools, including
-  `shell.exec`. Regenerate from Settings → Channels.
-- autoMate Cloud (paid tier) is opt-in. Without `AUTOMATE_CLOUD_URL` set,
-  no data leaves your machine. See [docs/cloud.md](./docs/cloud.md) for
-  the open-client / closed-server boundary.
+## Credits
 
-## Status
-
-**v4.5.7** — autoMate is now an MCP-over-HTTP tool source for any
-OpenClaw / Claude Desktop / Cursor / Cline / Cline / Kimi setup. Settings
-gives you a one-click "Copy install text" for any AI client. Personal
-infra is filled out: Coze-style retrieval, audio transcription,
-configurable storage path, in-app auto-update, login hook for the
-upcoming autoMate Cloud Pro tier.
-
-中文版: [README_CN.md](./README_CN.md)
-
-## License
-
-MIT.
+- [OpenQuack](https://github.com/larryxiao/openquack/blob/fc695f453e36ed52c2b9742c815d54f92c13d1eb/Sources/OpenQuackApp/RecordingOverlay.swift) — adapted NSPanel setup and screen positioning in mac/FloatPanel.swift. [MIT](vendor/OpenQuack/LICENSE).
+- [HotKey](https://github.com/soffes/HotKey/tree/v0.2.1) — vendored Swift sources with an explicit retroactive conformance annotation for Swift 6. [MIT](vendor/HotKey/LICENSE).
+- [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk), [filesystem server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) and [Tesseract.js](https://github.com/naptha/tesseract.js) — versions pinned in assist/package-lock.json.

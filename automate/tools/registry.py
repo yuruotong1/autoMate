@@ -1,16 +1,4 @@
-"""Tool registry — the single source of truth for what autoMate can do.
-
-A ``Tool`` is anything callable with a JSON-schema parameter spec. The same
-registry feeds three surfaces:
-
-1. The Agent loop (LLM picks tools by name)
-2. The HTTP API (POST /api/execute/<tool>)
-3. The MCP bridge (tools auto-exported to any MCP client)
-
-Tools fall into three buckets, distinguished only by namespace prefix:
-- ``shell.*`` / ``script.*`` / ``browser.*`` / ``desktop.*`` — local execution
-- ``<integration>.*`` — third-party SaaS (github, notion, slack, ...)
-"""
+"""Tool registry retained from autoMate 4.6.0, without the legacy executors."""
 from __future__ import annotations
 
 import inspect
@@ -75,33 +63,15 @@ class ToolRegistry:
 
 
 def build_default_registry() -> ToolRegistry:
-    """Construct the registry with built-in executors and integration tools."""
-    from . import shell as _shell
-    from . import script as _script
-    from . import browser as _browser
-    from . import browser_ext as _bx
-    from . import desktop as _desktop
-    from . import notes as _notes
-    from . import files as _files
-    from . import reminders as _reminders
-    from . import memory as _memory
-    from . import search as _search
-    from . import audio as _audio
-    from . import integrations_adapter as _ia
+    from .workflows import inspect_text
 
-    reg = ToolRegistry()
-    # Personal-infra tools first — these are autoMate's identity.
-    _search.register(reg)            # search.find — preferred entry for "find me X"
-    _notes.register(reg)
-    _files.register(reg)
-    _reminders.register(reg)
-    _memory.register(reg)
-    _audio.register(reg)             # audio.transcribe — first Pro-tier tool
-    # Then the local executors and integrations.
-    _shell.register(reg)
-    _script.register(reg)
-    _browser.register(reg)
-    _bx.register(reg)
-    _desktop.register(reg)
-    _ia.register(reg)
-    return reg
+    registry = ToolRegistry()
+    registry.register(Tool(
+        name="workflow.inspect",
+        category="workflow",
+        description="Check supplied text against the bundled desktop sample workflows.",
+        parameters={"type": "object", "properties": {"text": {"type": "string", "maxLength": 80000}},
+                    "required": ["text"]},
+        handler=inspect_text,
+    ))
+    return registry

@@ -1,16 +1,9 @@
-**/__pycache__/
-*.pyc
-*.egg-info/
-weights/
-.conda/
-.venv/
-tmp/
-# PyInstaller / build output
-/build/
-/dist/
-/release/
-# macOS
+node_modules/
+assist/.build/
 .DS_Store
-# autoMate runtime data when AUTOMATE_HOME isn't overridden
-.automate/
+*.log
+.env
+.env.*
 
+__pycache__/
+*.pyc

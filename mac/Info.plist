@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.tongmu.mini</string>
+<key>CFBundleExecutable</key><string>Tongmu</string>
+<key>CFBundleIconFile</key><string>autoMate.icns</string>
+<key>CFBundleName</key><string>桐木</string>
+<key>CFBundleDisplayName</key><string>桐木</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.3.1</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>点击麦克风后，将你说的话转为可编辑文字。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>仅使用设备上的中文听写，手动确认后再匹配技能。</string>
+<key>NSScreenCaptureUsageDescription</key><string>用本机 OCR 识别你选定的窗口，匹配技能并提供下一步提示。</string>
+</dict></plist>
