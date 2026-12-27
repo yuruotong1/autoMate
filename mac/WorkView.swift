@@ -17,14 +17,15 @@ struct WorkView:View {
     @ViewState private var sheet:Page?
     @ViewState private var section=0
     @ViewState private var query=""
+    @ViewState private var dropping=false
+    @ViewState private var showScenes=false
     @ViewState private var newTask=""
     @ViewState private var response=""
     enum Page:Identifiable {
-        case project(WorkProject),paste,task(WorkTodo),review(WorkReport)
+        case project(WorkProject),task(WorkTodo),review(WorkReport)
         var id:String {
             switch self {
             case .project(let p):return p.id.uuidString
-            case .paste:return "paste"
             case .task(let t):return t.id.uuidString
             case .review(let r):return r.id
             }
@@ -75,8 +76,7 @@ struct WorkView:View {
                 VStack(alignment:.leading,spacing:3) {
                     ForEach(center.ledger.projects){p in sidebarRow(p.name,icon:"folder",project:p.id)}
                     if center.ledger.projects.isEmpty {
-                        Button("添加第一个项目"){sheet = .project(WorkProject(name:"",code:""))}
-                            .foregroundStyle(pine).buttonStyle(.plain).padding(.leading,12).padding(.top,5)
+                        Text("核对材料后自动识别项目").font(.caption).foregroundStyle(muted).padding(.leading,12).padding(.top,5)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -97,20 +97,20 @@ struct WorkView:View {
                             .buttonStyle(.plain).help("项目要求").accessibilityLabel("项目要求")
                     }
                 }
-                Text(selected.map{$0.code.isEmpty ? "按项目名称识别":"项目编号  "+$0.code} ?? "核对材料，跟进待办，查看最近进展")
+                Text(selected.map{$0.code.isEmpty || $0.name==$0.code ? "拖入材料，或按 ⌘V 粘贴":"项目编号  "+$0.code} ?? "拖入文件，或按 ⌘V 粘贴正文和截图")
                     .font(.callout).foregroundStyle(muted)
             }
             Spacer(minLength:4)
             if center.busy {ProgressView().controlSize(.small)}
-            Button("粘贴正文"){sheet = .paste}
+            Button("粘贴核对"){center.paste()}.disabled(center.busy).help("粘贴正文、截图或文件  ⌘V")
             Button{center.chooseFiles()}label:{Label("核对文件",systemImage:"doc.badge.plus")}
                 .keyboardShortcut("o",modifiers:.command).buttonStyle(.borderedProminent).tint(pine).disabled(center.busy)
         }.controlSize(.large).padding(.horizontal,26).frame(height:85)
     }
     private var starter:some View {
         VStack(alignment:.leading,spacing:12) {
-            Label("先试一次材料预审",systemImage:"doc.text.magnifyingglass").font(.system(size:17,weight:.semibold))
-            Text("用一份有两处问题的测试记录，看看桐木能查出什么。练习不会记入项目。")
+            Label("直接放入一份材料",systemImage:"doc.text.magnifyingglass").font(.system(size:17,weight:.semibold))
+            Text("桐木会识别项目和场景，按要求查漏。会议纪要里的待办也会一起记下。")
                 .foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
             Button("查看示例结果 →"){
                 center.loadSample()
@@ -132,6 +132,9 @@ struct WorkView:View {
                     Text(report.title).font(.system(size:14,weight:.medium)).lineLimit(1).truncationMode(.middle)
                     Text((report.reference ? "仅供参考":pending ? "待归类":group ?? "未归类")+"  ·  "+report.scene)
                         .foregroundStyle(muted).font(.caption).lineLimit(1)
+                    if let first=report.issues.first {
+                        Text(first.field+" · "+first.message).font(.callout).foregroundStyle(amber).lineLimit(2).padding(.bottom,4)
+                    }
                 }
                 Spacer()
                 VStack(alignment:.trailing,spacing:4){
@@ -224,27 +227,30 @@ struct WorkView:View {
                 Divider()
             }
             HStack{
-                title("最近核对")
+                if !reports.isEmpty || !query.isEmpty {title("最近核对")}
                 Spacer()
-                TextField("搜索文件或场景",text:$query).textFieldStyle(.roundedBorder).frame(width:160)
+                if reports.count>4 || !query.isEmpty {
+                    TextField("搜索文件或场景",text:$query).textFieldStyle(.roundedBorder).frame(width:160)
+                }
             }
-            if reports.isEmpty{
-                Text(query.isEmpty ? "打开 Word、PDF、文本或图片，桐木会根据标题和字段匹配场景。":"没有匹配的核对记录。")
+            if reports.isEmpty && (selected != nil || !query.isEmpty) {
+                Text(query.isEmpty ? "拖入 Word、PDF、文本或截图开始核对。":"没有匹配的核对记录。")
                     .foregroundStyle(muted).padding(.top,6)
             }
             ForEach(reports){r in reportRow(r);Divider()}
             if selected==nil && query.isEmpty {
-                title("可用场景")
-                ForEach(center.scenes){ s in
-                    HStack{
-                        Image(systemName:"checklist").foregroundStyle(pine)
-                        Text(s.name).lineLimit(1)
-                        Spacer()
-                        Text("\(s.checks.count) 项要求").foregroundStyle(muted)
-                        let writing=s.id=="plan" || center.writing.contains{$0.id.uuidString==s.id}
-                        Button(writing ? "开始写作":"开始指导"){launch(s.id)}
-                    }.frame(minHeight:32)
-                }
+                DisclosureGroup("浏览全部场景",isExpanded:$showScenes){
+                    ForEach(center.scenes){ s in
+                        HStack{
+                            Image(systemName:"checklist").foregroundStyle(pine)
+                            Text(s.name).lineLimit(1)
+                            Spacer()
+                            Text("\(s.checks.count) 项要求").foregroundStyle(muted)
+                            let writing=s.id=="plan" || center.writing.contains{$0.id.uuidString==s.id}
+                            Button(writing ? "开始写作":"开始指导"){launch(s.id)}
+                        }.frame(minHeight:32)
+                    }
+                }.padding(.top,10).foregroundStyle(muted)
             }
         }else if section==1 {
             HStack{
@@ -279,7 +285,6 @@ struct WorkView:View {
             VStack(spacing:0){
                 header
                 Divider()
-                FollowBar(center:center,follow:center.follow)
                 if !center.message.isEmpty {Text(center.message).foregroundStyle(amber).padding(10).textSelection(.enabled)}
                 if let alert=center.alert {
                     HStack {
@@ -301,13 +306,26 @@ struct WorkView:View {
                         }.buttonStyle(.plain)
                     }
                     Spacer()
+                    FollowButton(follow:center.follow)
                 }.padding(.horizontal,26)
                 Divider()
+                FollowBar(center:center,follow:center.follow)
                 ScrollView{
                     LazyVStack(alignment:.leading,spacing:7){content}.padding(.horizontal,26).padding(.vertical,17)
                 }
             }.background(paper)
         }.frame(minWidth:820,minHeight:540).tint(pine)
+        .overlay{
+            if dropping {
+                RoundedRectangle(cornerRadius:12).fill(pine.opacity(0.06)).strokeBorder(pine,style:StrokeStyle(lineWidth:2,dash:[7]))
+                    .padding(8).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for:URL.self){urls,_ in
+            guard !center.busy,!urls.isEmpty,urls.allSatisfy({$0.isFileURL}) else{return false}
+            center.read(urls);return true
+        } isTargeted:{dropping=$0}
+        .onChange(of:center.intakeRequest){_,_ in query="";section=0}
         .onChange(of:center.selection){_,_ in query="";response="";section=0}
         .onChange(of:center.taskListRequest){_,_ in section=1}
         .onChange(of:center.alert?.id){_,_ in response=""}
@@ -317,12 +335,10 @@ struct WorkView:View {
             try? await Task.sleep(nanoseconds:5_000_000_000)
             if !Task.isCancelled {response=""}
         }
-        .onChange(of:center.busy){_,b in if b {section=0;query=""}}
         .sheet(item:$sheet){page in
             switch page{
             case .project(let p):ProjectForm(center:center,draft:p)
             case .task(let t):TaskForm(center:center,task:t)
-            case .paste:PasteForm(center:center)
             case .review(let r):ReportDetail(center:center,original:r)
             }
         }
@@ -336,16 +352,20 @@ private struct ProjectForm:View {
     @ViewState private var rules=""
     @ViewState private var error=""
     @ViewState private var deleting=false
+    @ViewState private var showRules=false
     private var editing:Bool {center.ledger.projects.contains{$0.id==draft.id}}
     var body:some View{
         VStack(alignment:.leading,spacing:15){
             Text(editing ? "项目要求":"新建项目").font(.title2.bold())
             TextField("项目名称，例如 星河兼容性测试",text:$draft.name).accessibilityLabel("项目名称")
-            TextField("项目编号，例如 XM-001（可选）",text:$draft.code).accessibilityLabel("项目编号")
-            Text("文件标题、正文和口述待办中的项目名称或编号用于自动归类。").foregroundStyle(muted)
-            Text("指定字段值").font(.headline)
-            Text("每行一条，例如「软件版本：v2.1」。桐木会比对场景中对应的字段。").foregroundStyle(muted)
-            TextEditor(text:$rules).font(.body).padding(8).frame(height:108).overlay(RoundedRectangle(cornerRadius:7).stroke(line)).accessibilityLabel("项目字段要求")
+            DisclosureGroup("编号与核对要求（可选）",isExpanded:$showRules){
+                VStack(alignment:.leading,spacing:10){
+                    TextField("项目编号，例如 XM-001",text:$draft.code).accessibilityLabel("项目编号")
+                    Text("需要指定字段值时，每行写一条，例如「软件版本：v2.1」。").foregroundStyle(muted)
+                    TextEditor(text:$rules).font(.body).padding(8).frame(height:108)
+                        .overlay(RoundedRectangle(cornerRadius:7).stroke(line)).accessibilityLabel("项目字段要求")
+                }.padding(.top,8)
+            }
             if !error.isEmpty {Text(error).foregroundStyle(amber)}
             HStack{
                 if editing {
@@ -361,6 +381,7 @@ private struct ProjectForm:View {
                 Button(editing ? "更新要求":"开始跟进"){save()}.keyboardShortcut(.defaultAction)
             }
         }.controlSize(.large).padding(25).frame(width:500).onAppear{
+            showRules=editing
             rules=draft.rules.map{$0.label+"："+$0.expected}.joined(separator:"\n")
         }
     }
@@ -427,39 +448,6 @@ private struct TaskForm:View {
     }
 }
 
-private struct PasteForm:View {
-    @ObservedObject var center:WorkCenter
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var text=""
-    @ViewState private var title=""
-    @ViewState private var partial=true
-    var body:some View{
-        VStack(alignment:.leading,spacing:14){
-            HStack{
-                Text("核对正文").font(.title2.bold())
-                Spacer()
-                Picker("核对范围",selection:$partial){
-                    Text("当前片段").tag(true)
-                    Text("完整文档").tag(false)
-                }.pickerStyle(.segmented).frame(width:240)
-            }
-            Text(partial ? "只检查已贴出的字段。":"检查整份材料的缺项，提取已归类会议的待办。").foregroundStyle(muted)
-            TextField("文件名或标题（可选）",text:$title)
-            Text("支持「字段名：内容」和两列表格。写明项目编号或项目名称可以自动归类。").foregroundStyle(muted)
-            TextEditor(text:$text).font(.body).padding(8).overlay(RoundedRectangle(cornerRadius:6).stroke(line)).frame(height:260).accessibilityLabel("待核对正文")
-            HStack{
-                Text("\(text.count) / 100000").font(.caption).foregroundStyle(muted)
-                Spacer()
-                Button("取消"){dismiss()}.keyboardShortcut(.cancelAction)
-                Button("核对"){
-                    let input=WorkInput(key:"paste:"+WorkInput.fingerprint((partial ? "part:":"full:")+title+"\n"+text),title:title.isEmpty ? "粘贴的正文":title,text:text,partial:partial)
-                    center.check(input);dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(text.count>100000 || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-            }
-        }.padding(24).frame(width:565)
-    }
-}
-
 private struct ReportDetail:View {
     @ObservedObject var center:WorkCenter
     let original:WorkReport
@@ -467,6 +455,7 @@ private struct ReportDetail:View {
     @ViewState private var scene=""
     @ViewState private var editing=false
     @ViewState private var adding=false
+    @ViewState private var correcting=false
     @Environment(\.dismiss) private var dismiss
     private var report:WorkReport {
         center.ledger.compared(center.inbox.first{$0.id==original.id} ?? center.ledger.reports.first{$0.id==original.id} ?? original)
@@ -475,6 +464,13 @@ private struct ReportDetail:View {
     @ViewBuilder private var assignment:some View {
         if report.reference {
             Label("参考资料，仅查看检查结果，不写入项目。",systemImage:"book").foregroundStyle(muted)
+        }else if ready && !correcting && !center.inbox.contains(where:{$0.id==report.id}) {
+            HStack{
+                Text(report.project.map(center.projectName) ?? "未归类").fontWeight(.medium)
+                Text(report.reason).foregroundStyle(muted)
+                Spacer()
+                Button("更正归属"){correcting=true}
+            }
         }else if ready {
             HStack{
                 Picker("项目",selection:$project){
@@ -488,6 +484,7 @@ private struct ReportDetail:View {
                 }
                 Button("应用"){
                     center.classify(report.id,project:project,scene:scene)
+                    if center.message.isEmpty {correcting=false}
                 }.disabled(project==nil || scene.isEmpty)
             }
             Text(center.message.isEmpty ? report.reason:center.message).foregroundStyle(muted).font(.caption)
@@ -508,7 +505,14 @@ private struct ReportDetail:View {
             Divider()
             ScrollView{
                 VStack(alignment:.leading,spacing:12){
-                    if current.partial {Text("仅核对识别到的字段，未显示的内容没有计入缺项。").foregroundStyle(muted)}
+                    if current.partial {
+                        HStack{
+                            Text("仅检查可见字段。").foregroundStyle(muted)
+                            if ready && current.id.hasPrefix("paste:"){
+                                Button("按完整文档查漏"){center.checkAsDocument(current.id)}
+                            }
+                        }
+                    }
                     if let actions=current.actions,!actions.isEmpty {
                         Text("识别到 "+String(actions.count)+" 条待办").font(.headline)
                         ForEach(actions,id:\.line){action in
@@ -556,45 +560,59 @@ private struct ReportDetail:View {
     }
 }
 
+private struct FollowButton:View {
+    @ObservedObject var follow:WorkFollow
+    var body:some View {
+        if !follow.enabled && !follow.denied && follow.status.isEmpty {
+            Button{follow.start()}label:{
+                Label("跟随文档",systemImage:"eye")
+            }.buttonStyle(.plain).foregroundStyle(pine)
+            .help("在本机检查前台文档窗口，只记录核对统计，不保存画面。可随时停止。")
+        }
+    }
+}
+
 private struct FollowBar:View {
     @ObservedObject var center:WorkCenter
     @ObservedObject var follow:WorkFollow
     @ViewState private var details=false
     var body:some View {
-        HStack(spacing:12){
-            Image(systemName:follow.enabled ? "eye.fill":"macwindow").font(.title3).foregroundStyle(pine)
-            VStack(alignment:.leading,spacing:3){
-                if let snap=follow.snapshot {
-                    let report=snap.report
-                    let name=center.ledger.projects.first{$0.id==report.project}?.name ?? "项目待确认"
-                    Text(name+" · "+report.scene).fontWeight(.medium).lineLimit(1)
-                    Text("上次可见内容 · "+(report.reference ? "参考资料":report.summary)).foregroundStyle(muted).font(.caption)
-                }else if follow.denied {
-                    Text("未开启屏幕录制权限，可继续核对文件或粘贴正文。")
-                    Text("在系统设置中允许桐木录屏，按系统提示重新打开后再开启。").font(.caption).foregroundStyle(muted)
-                }else{
-                    Text(follow.status.isEmpty ? "边写边检查，自动切换项目和场景":follow.status).fontWeight(.medium)
-                    Text("只看前台的 Word、WPS、Pages、文本编辑、预览和 Notion。仅记录核对统计，不保存画面。")
-                        .font(.caption).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
-                }
-            }
-            Spacer(minLength:2)
-            if follow.snapshot != nil {Button("查看与纠正"){details=true}}
-            if follow.denied {
-                Button("系统设置"){
-                    if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"){
-                        NSWorkspace.shared.open(url)
+        if follow.enabled || follow.denied || !follow.status.isEmpty {
+            HStack(spacing:12){
+                Image(systemName:follow.enabled ? "eye.fill":"macwindow").font(.title3).foregroundStyle(pine)
+                VStack(alignment:.leading,spacing:3){
+                    if let snap=follow.snapshot {
+                        let report=snap.report
+                        let name=center.ledger.projects.first{$0.id==report.project}?.name ?? "项目待确认"
+                        Text(name+" · "+report.scene).fontWeight(.medium).lineLimit(1)
+                        Text("上次可见内容 · "+(report.reference ? "参考资料":report.summary)).foregroundStyle(muted).font(.caption)
+                    }else if follow.denied {
+                        Text("未开启屏幕录制权限，可继续核对文件或粘贴正文。")
+                        Text("在系统设置中允许桐木录屏，按系统提示重新打开后再开启。").font(.caption).foregroundStyle(muted)
+                    }else{
+                        Text(follow.status.isEmpty ? "边写边检查，自动切换项目和场景":follow.status).fontWeight(.medium)
+                        Text("只看前台的 Word、WPS、Pages、文本编辑、预览和 Notion。仅记录核对统计，不保存画面。")
+                            .font(.caption).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
                     }
                 }
+                Spacer(minLength:2)
+                if follow.snapshot != nil {Button("查看与纠正"){details=true}}
+                if follow.denied {
+                    Button("系统设置"){
+                        if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"){
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+                Button(follow.enabled ? "停止跟随":follow.denied ? "重试":"跟随文档"){
+                    if follow.enabled{follow.stop()}else{follow.start()}
+                }.foregroundStyle(pine)
+            }.padding(.horizontal,26).padding(.vertical,11).background(pine.opacity(0.055))
+            .sheet(isPresented:$details){
+                if let snap=follow.snapshot {WindowReview(center:center,follow:follow,key:snap.window.key)}
             }
-            Button(follow.enabled ? "停止跟随":follow.denied ? "重试":"跟随文档"){
-                if follow.enabled{follow.stop()}else{follow.start()}
-            }.foregroundStyle(pine)
-        }.padding(.horizontal,26).padding(.vertical,11).background(pine.opacity(0.055))
-        .sheet(isPresented:$details){
-            if let snap=follow.snapshot {WindowReview(center:center,follow:follow,key:snap.window.key)}
+            .onChange(of:follow.snapshot?.window.key){_,_ in details=false}
         }
-        .onChange(of:follow.snapshot?.window.key){_,_ in details=false}
     }
 }
 

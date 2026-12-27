@@ -87,6 +87,9 @@ struct WritingView:View {
         return VStack(alignment:.leading,spacing:7){
             HStack(spacing:7){
                 Text(verbatim:field.label).font(.system(size:14,weight:.semibold))
+                if draft.origin(item,field) != nil {
+                    Text("已带入").font(.caption).foregroundStyle(green)
+                }
                 if !empty {
                     if draft.advice(item,field)==nil {
                         Image(systemName:"pencil.line").foregroundStyle(green).help("已写入草稿")
@@ -145,7 +148,9 @@ struct WritingView:View {
                 if let field=active {
                     VStack(alignment:.leading,spacing:8){
                         Text(verbatim:field.label).font(.system(size:18,weight:.semibold))
-                        if let rule=draft.requirement(field),draft.advice(step,field)?.contains(rule.expected) != true {
+                        if let source=draft.origin(step,field) {
+                            Text("来自 "+source).font(.callout).foregroundStyle(green).textSelection(.enabled)
+                        }else if let rule=draft.requirement(field),draft.advice(step,field)?.contains(rule.expected) != true {
                             Text("项目要求 · "+rule.expected).font(.callout).foregroundStyle(green).textSelection(.enabled)
                         }
                         let advice=draft.advice(step,field)

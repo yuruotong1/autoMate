@@ -68,6 +68,7 @@ final class WorkCenter:ObservableObject {
     @Published private(set) var alertCount=0
     @Published private(set) var alertEarly=false
     @Published var taskListRequest=0
+    @Published private(set) var intakeRequest=0
     var reminder:((WorkTodo?,Bool,Int)->Void)?
     lazy var follow=WorkFollow(center:self)
     private var inputs=[String:WorkInput]()
@@ -168,9 +169,18 @@ final class WorkCenter:ObservableObject {
             (task.timeUnclear==true ? "时间待确认，尚未安排提醒":"未设提醒")
         return (duplicate==nil ? "已记下":"已经记过")+" · "+projectName(group)+"\n"+task.title+"\n"+when
     }
-    func check(_ input:WorkInput,watch:Bool=false){
+    func check(_ input:WorkInput,watch:Bool=false,importing:Bool=false){
         inputs[input.key]=input
-        let report=WorkReview.inspect(input,scenes:scenes,projects:ledger.projects,binding:ledger.bindings[input.key])
+        if !watch {intakeRequest+=1}
+        var next=ledger
+        var report=WorkReview.inspect(input,scenes:scenes,projects:ledger.projects,binding:ledger.bindings[input.key])
+        if importing,!watch,let project=WorkIntake.project(for:input,review:report,scenes:scenes,ledger:ledger) {
+            do {
+                try next.setProject(project)
+                report=WorkReview.inspect(input,scenes:scenes,projects:next.projects)
+                report.reason="从正文识别项目名称或编号"
+            }catch{message=error.localizedDescription}
+        }
         var recorded=false
         if let old=ledger.reports.first(where:{$0.id==report.id}),
            old.project != report.project || old.sceneID != report.sceneID || !report.canRecord {
@@ -179,7 +189,6 @@ final class WorkCenter:ObservableObject {
         if ledger.pendingKeys?.contains(report.id)==true {
             message="文件内容与上次归类不同，已暂停比对。请重新选择项目和场景。"
         }else if report.canRecord {
-            var next=ledger
             let modified=next.record(report)
             recorded = !modified || change{$0=next}
             if modified && watch && recorded {
@@ -224,6 +233,20 @@ final class WorkCenter:ObservableObject {
     func hasInput(_ key:String)->Bool {inputs[key] != nil}
     func isFollowing(_ key:String)->Bool {sources[key] != nil}
     func stopFollowing(_ key:String){sources[key]=nil;stamp[key]=nil;objectWillChange.send()}
+    func readPicture(_ image:CGImage){
+        guard !busy else{return}
+        busy=true;message=""
+        let job=Task.detached(priority:.userInitiated){SkillContext.ocr(image)}
+        Task{@MainActor [weak self] in
+            let words=await job.value
+            self?.busy=false;self?.receiveText(words,image:true)
+        }
+    }
+    func checkAsDocument(_ key:String){
+        guard var input=inputs[key],key.hasPrefix("paste:"),input.partial else{return}
+        input.partial=false
+        check(input,importing:true)
+    }
     func chooseFiles(){
         guard !busy else{return}
         let panel=NSOpenPanel()
@@ -258,7 +281,7 @@ final class WorkCenter:ObservableObject {
                 switch result{
                 case .success(let input):
                     self.sources[input.key]=url;self.stamp[input.key]=date
-                    self.check(input,watch:watch)
+                    self.check(input,watch:watch,importing:!watch)
                 case .failure(let error):
                     self.stopFollowing(keys[i])
                     errors.append(url.lastPathComponent+" · "+error.localizedDescription)

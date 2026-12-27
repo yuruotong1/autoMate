@@ -160,8 +160,7 @@ func projectDrafts()throws{
     let shared=WritingDraft(skill:skill,defaults:defaults)
     shared.edit("未归类的原始方法",step:first,field:field)
     let own=WritingDraft(skill:skill,defaults:defaults,context:(center,a))
-    precondition(own.text(first,field).isEmpty && own.total==9)
-    own.flush()
+    precondition(own.text(first,field)=="标签打印清晰度测量" && own.total==9 && own.origin(first,field)=="项目要求")
     precondition(center.ledger.drafts==nil)
     own.edit("样品照度测量",step:first,field:field)
     precondition(own.completed==0 && own.advice(first,field)!.contains("标签打印清晰度测量"))
@@ -298,3 +297,71 @@ func passiveReminder() throws {
     print("PASS real timer, visible non-activating reminder with no workspace, dismiss without completing")
 }
 try passiveReminder()
+
+func intake() throws {
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let file=root.appendingPathComponent("intake.json")
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let center=WorkCenter(model:model,store:file)
+    let board=NSPasteboard.withUniqueName()
+    defer{board.releaseGlobally()}
+    let minutes="会议纪要\n项目编号：AX-12\n会议时间：今天\n参会人员：小华\n会议议题：复核\n待办事项：补交记录\n负责人：小华\n截止日期：2027-02-01"
+    board.setString(minutes,forType:.string)
+    center.paste(board)
+    precondition(center.ledger.projects.count==1 && center.ledger.todos.count==1)
+    let original=center.ledger.projects.first!
+    precondition(original.name=="AX-12" && center.selection==original.id)
+    center.paste(board)
+    precondition(center.ledger.projects.count==1 && center.ledger.todos.count==1)
+    let plan=Skill.standardPlan
+    let fields=plan.steps.flatMap{$0.writing!}
+    let body="方法开发计划书\n项目编号：AX-12\n项目名称：扩项验收\n"+fields.map{$0.label+"：内容示例甲"}.joined(separator:"\n")
+    center.receiveText(body)
+    let owner=center.ledger.projects[0]
+    precondition(owner.name=="扩项验收" && owner.id==original.id && center.ledger.reports.count==2)
+    let draft=WritingDraft(skill:plan,context:(center,owner))
+    let chapter=plan.steps[0],method=fields[0]
+    precondition(draft.text(chapter,method)=="内容示例甲" && draft.origin(chapter,method)?.contains("第 4 行")==true)
+    precondition(draft.text(chapter,fields[1]).isEmpty)
+    draft.edit("",step:chapter,field:method)
+    draft.flush()
+    let reopen=WritingDraft(skill:plan,context:(center,owner))
+    precondition(reopen.text(chapter,method).isEmpty && reopen.origin(chapter,method)==nil)
+    center.receiveText(minutes.replacingOccurrences(of:"AX-12",with:"AX-123"),image:true)
+    center.receiveText("项目编号：AX-123\n方法名称：测试记录一\n适用范围：测试仪")
+    center.receiveText("历史参考 "+minutes.replacingOccurrences(of:"AX-12",with:"AX-123"))
+    center.receiveText(minutes.replacingOccurrences(of:"AX-12",with:"AX-123\n项目编号：AX-124"))
+    center.receiveText(minutes.replacingOccurrences(of:"AX-12",with:"AX-123\n项目名称：扩项验收"))
+    precondition(center.ledger.projects.count==1 && center.ledger.todos.count==1)
+    center.receiveText(minutes.replacingOccurrences(of:"AX-12",with:"AX-123"))
+    precondition(center.ledger.projects.count==2 && center.ledger.todos.count==2)
+    precondition(center.ledger.todos[1].project != owner.id)
+    center.receiveText(minutes.replacingOccurrences(of:"AX-12",with:"AX-_12"))
+    center.receiveText("示例 "+minutes.replacingOccurrences(of:"AX-12",with:"AX-199"))
+    precondition(center.ledger.projects.count==2 && center.ledger.todos.count==2)
+    let restored=try WorkLedger.load(file)
+    precondition(restored.projects.count==2 && restored.todos.count==2)
+    let isolated=WorkCenter(model:model,store:root.appendingPathComponent("import-test.json"))
+    let fileURL=root.appendingPathComponent("AX-12 会议纪要.txt")
+    try minutes.write(to:fileURL,atomically:true,encoding:.utf8)
+    board.clearContents()
+    precondition(board.writeObjects([fileURL as NSURL]))
+    isolated.paste(board)
+    wait{!isolated.busy}
+    precondition(isolated.ledger.projects.count==1 && isolated.ledger.todos.count==1)
+    isolated.receiveText(body)
+    isolated.receiveText(body.replacingOccurrences(of:"内容示例甲",with:"另一种方法"))
+    var project=isolated.ledger.projects[0]
+    let conflict=WritingDraft(skill:plan,context:(isolated,project))
+    precondition(conflict.text(chapter,method).isEmpty)
+    project.rules=[WorkCheck(label:"实际结果",source:"目标",advice:"",expected:"通过")]
+    var unsafe=chapter
+    let outcome=WritingField(label:"实际结果",prompt:"",example:nil)
+    unsafe.writing=[outcome]
+    let test=WritingDraft(skill:Skill(name:"记录",steps:[unsafe]),context:(isolated,project))
+    precondition(test.text(unsafe,outcome).isEmpty)
+    print("PASS file paste without setup, identifier separators, conflicting sources and outcome isolation")
+    print("PASS direct paste, project creation and name enrichment, overlap, no sample/OCR promotion, provenance and deliberate blank")
+}
+try intake()

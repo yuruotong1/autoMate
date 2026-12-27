@@ -29,6 +29,7 @@ final class WritingDraft:ObservableObject {
     private var pending:DispatchWorkItem?
     private var updates:AnyCancellable?
     @Published private var answers:[String:String]
+    private var filledFrom=[String:String]()
     @Published var index:Int {
         didSet {
             let valid=max(0,min(index,skill.steps.count-1))
@@ -45,6 +46,8 @@ final class WritingDraft:ObservableObject {
             let saved=workspace.ledger.draft(owner.id,skill.id)
             answers=saved?.answers ?? [:]
             index=skill.steps.firstIndex{$0.id==saved?.chapter} ?? 0
+            filledFrom=saved?.filledFrom ?? [:]
+            fillKnownFields(from:workspace.ledger,owner:owner)
             updates=workspace.$ledger.dropFirst().receive(on:DispatchQueue.main).sink{[weak self] _ in
                 self?.objectWillChange.send()
             }
@@ -54,12 +57,40 @@ final class WritingDraft:ObservableObject {
             index=skill.steps.firstIndex{$0.id.uuidString==last} ?? 0
         }
     }
+    // A user edit, including a deliberate blank, always wins. Narrative
+    // examples and attachments from the template are never candidate values.
+    private func fillKnownFields(from ledger:WorkLedger,owner:WorkProject){
+        for step in skill.steps {
+            for field in step.writing ?? [] {
+                let key=step.id.uuidString+"."+field.label
+                guard answers[key]==nil else{continue}
+                let label=WorkReview.clean(field.label)
+                // Requirements must never be copied into result or approval fields.
+                guard ["方法名称","产品名称","软件版本","检测标准","技术依据"].contains(label) else{continue}
+                if let rule=owner.rules.first(where:{WorkReview.clean($0.label)==label && !WorkReview.isMissing($0.expected)}) {
+                    answers[key]=rule.expected
+                    filledFrom[key]="项目要求"
+                    continue
+                }
+                let originals=ledger.reports.filter{$0.project==owner.id && !$0.reference && !$0.partial && $0.fields[label] != nil}
+                let values=Set(originals.compactMap{$0.fields[label]}.map(WorkReview.valueKey))
+                guard values.count==1,let source=originals.first,let line=source.lines[label],
+                      let value=source.fields[label],!WorkReview.isMissing(value),
+                      !originals.contains(where:{$0.issues.contains{WorkReview.clean($0.field)==label}}) else{continue}
+                answers[key]=value
+                filledFrom[key]=source.title+" · 第 "+String(line)+" 行"
+            }
+        }
+    }
+    func origin(_ step:Step,_ field:WritingField)->String? {filledFrom[step.id.uuidString+"."+field.label]}
     func text(_ step:Step,_ field:WritingField)->String {
         answers[step.id.uuidString+"."+field.label] ?? ""
     }
     func edit(_ text:String,step:Step,field:WritingField){
         guard text != self.text(step,field) else{return}
-        answers[step.id.uuidString+"."+field.label]=text.isEmpty ? nil:text
+        let key=step.id.uuidString+"."+field.label
+        filledFrom[key]=nil
+        answers[key]=text.isEmpty && project==nil ? nil:text
         if project==nil {flush();return}
         saveStatus="正在保存…"
         pending?.cancel()
@@ -74,7 +105,7 @@ final class WritingDraft:ObservableObject {
                   skill.steps.indices.contains(index) else{saveStatus="项目已移除，请导出草稿";return}
             let old=center.ledger.draft(project.id,skill.id)
             let current=ProjectDraft(project:project.id,template:skill.id,chapter:skill.steps[index].id,
-                answers:answers,completed:completed,total:total)
+                answers:answers,completed:completed,total:total,filledFrom:filledFrom.isEmpty ? nil:filledFrom)
             if (answers.isEmpty && old==nil) || current==old {saveStatus="本机自动保存";return}
             saveStatus=center.change{try $0.saveDraft(current,name:skill.name)} ? "已保存到项目":"保存失败，请导出草稿"
             return

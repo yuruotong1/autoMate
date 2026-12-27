@@ -242,6 +242,7 @@ struct ProjectDraft:Codable,Equatable {
     let answers:[String:String]
     let completed:Int
     let total:Int
+    var filledFrom:[String:String]?
     var key:String {Self.key(project,template)}
     static func key(_ project:UUID,_ template:UUID)->String {project.uuidString+"."+template.uuidString}
 }

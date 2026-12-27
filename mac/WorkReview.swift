@@ -90,6 +90,8 @@ enum WorkReview {
     static func valueKey(_ value:String) -> String {
         value.precomposedStringWithCompatibilityMapping.trimmingCharacters(in:.whitespacesAndNewlines)
     }
+    // Project identifiers retain separators, including underscores.
+    static func codeKey(_ value:String)->String {valueKey(value).lowercased()}
     static func isMissing(_ value:String)->Bool {
         let v=clean(value)
         return !v.contains(where:{$0.isLetter || $0.isNumber}) ||
@@ -135,13 +137,13 @@ enum WorkReview {
         let minutes=WorkMinutes(rows,data:&data)
         let heading = ([input.title] + rows.prefix(4).filter{ !$0.contains("：") && !$0.contains(":") }).joined(separator:" ")
         let head = clean(heading)
-        let history = input.historical || ["历史样例","历史资料","历史参考","往期样例","参考模板","旧版","示例文档","范本"].contains(where:head.contains)
+        let history = input.historical || ["历史样例","历史资料","历史参考","往期","参考模板","旧版","示例","范本","样例","模板","仅供参考","旧项目"].contains(where:head.contains)
         let ids = (data["项目编号"] ?? []) + (data["项目号"] ?? [])
         let names = data["项目名称"] ?? []
-        let codes = Set(ids.map { clean($0.value) }.filter{!$0.isEmpty})
+        let codes = Set(ids.map { codeKey($0.value) }.filter{!$0.isEmpty})
         let labels = Set(names.map{clean($0.value)}.filter{!$0.isEmpty})
         let present = projects.filter { p in
-            let code = clean(p.code)
+            let code = codeKey(p.code)
             return (!code.isEmpty && (codes.contains(code) || containsID(heading,p.code))) ||
                 ([p.name]+p.aliases).contains { name in
                     let key=clean(name)
@@ -154,7 +156,7 @@ enum WorkReview {
         if present.count>1 || codes.count>1 || labels.count>1 {
             reason="出现多个项目，请核对归属"
         } else if let candidate=present.first ?? learned {
-            let sameCode = codes.isEmpty || codes.contains(clean(candidate.code))
+            let sameCode = codes.isEmpty || codes.contains(codeKey(candidate.code))
             let sameName = labels.isEmpty || ([candidate.name]+candidate.aliases).contains{labels.contains(clean($0))}
             if !sameCode || !sameName || (learned != nil && learned?.id != candidate.id) {
                 reason="文档信息与项目不符，请重新归类"
