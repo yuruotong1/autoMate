@@ -31,12 +31,15 @@ function predict(model,lines,index,scene){
 export function advice(model,text,scene=''){
   if(sensitive(text)||/仅供参考|历史样例|填表说明|模板|示例|范本|样例/.test(text))return
   const lines=text.split(/\r?\n/).slice(0,120).map(s=>s.replace(/(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff：:])/g,''))
-  const result=review({text:lines.join('\n'),scene,partial:true,title:'window.png'})
+  const result=review({text:lines.join('\n'),scene,screen:true})
   const issue=result.issues.find(i=>i.line && lines[i.line-1]?.includes(i.field))
-  if(issue)return {...issue,scene:result.scene.id}
+  if(issue){
+    const message=issue.empty?model.prompts[issue.field]||issue.message:issue.message
+    return {...issue,message,scene:result.scene.id,excerpt:lines[issue.line-1].trim()}
+  }
   for(const i of lines.keys()){
     const hint=predict(model,lines,i,scene||result.scene?.id)
-    if(hint)return {...hint,line:i+1}
+    if(hint)return {...hint,line:i+1,excerpt:lines[i].trim()}
   }
 }
 

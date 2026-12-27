@@ -159,9 +159,10 @@ function extract(lines,sections){
   const ordinary=!rows.length && notes.length>0 && !problem
   return {pairs,rows:problem?[]:ordinary?notes:rows,ordinary,problem}
 }
-export function review({text,title='',scene='',partial=false,now=new Date()}){
+export function review({text,title='',scene='',partial=false,screen=false,now=new Date()}){
+  partial ||= screen
   const lines=text.replace(/\r\n?/g,'\n').split('\n')
-  const {pairs,rows,problem,ordinary}=extract(lines,!partial || !/\.(png|jpg|jpeg|webp)$/i.test(title))
+  const {pairs,rows,problem,ordinary}=extract(lines,!screen&&(!partial || !/\.(png|jpg|jpeg|webp)$/i.test(title)))
   const head=title+'\n'+lines.slice(0,5).join('\n')
   const ranked=scenes.map(item=>{
     const matches=item.fields.filter(x=>pairs.has(x)).length
@@ -175,15 +176,22 @@ export function review({text,title='',scene='',partial=false,now=new Date()}){
   const project=ambiguous?'':[code,name].filter(v=>!missing(v)).join(' · ')
   const issues=[],values={},tasks=[]
   let checked=0
-  if(problem && selected?.id==='meeting'){
+  if(!screen && problem && selected?.id==='meeting'){
     checked++
     issues.push({field:'待办事项',line:problem,message:'表头或行列不一致，请核对原件，未自动分配待办'})
   }
   for(const field of selected?.fields||[]){
-    if(selected.id==='meeting' && (ordinary||((rows.length||problem)&&taskFields.includes(field))))continue
+    if(!screen && selected.id==='meeting' && (ordinary||((rows.length||problem)&&taskFields.includes(field))))continue
     const found=pairs.get(field)||[]
     if(partial && !found.length)continue
     checked++
+    // OCR may show several tasks or just a fragment. Check the visible
+    // label itself, without guessing which row owns the field.
+    if(screen && selected.id==='meeting' && taskFields.includes(field)){
+      const empty=found.find(entry=>missing(entry.value))
+      if(empty)issues.push({field,line:empty.line,empty:true,message:'请补充这一项'})
+      continue
+    }
     const {value,line}=found[0]||{}
     let message=''
     if(!found.length)message='没有找到这一项，请核对原件'
@@ -191,10 +199,10 @@ export function review({text,title='',scene='',partial=false,now=new Date()}){
     else if(missing(value))message='请补充这一项'
     else if(field==='实际结果' && /^(正常|通过|符合|合格|pass|成功|符合预期)[。.!！]?$/i.test(value))
       message='请写出实际观测值，单写结论无法核对'
-    if(message)issues.push({field,message,line})
+    if(message)issues.push({field,message,line,...(screen&&found.length===1&&missing(value)?{empty:true}:{})})
     else values[field]=value
   }
-  if(selected?.id==='meeting')for(const row of rows){
+  if(!screen&&selected?.id==='meeting')for(const row of rows){
     checked+=3
     const [day,clock,...extra]=row.截止日期.trim().split(/\s+/)
     const time=clock && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(clock) ? clock.padStart(5,'0'):''

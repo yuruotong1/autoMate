@@ -7,6 +7,7 @@ struct PageAdvice:Decodable {
         let scene:String,field:String,hint:String,require:String,exclude:String,nearby:String
     }
     let classes:[Label],weights:[String:[Double]]
+    let prompts:[String:String]
     let skip:String
     let threshold:Double,margin:Double
     static let local:PageAdvice? = {
@@ -44,7 +45,13 @@ struct PageAdvice:Decodable {
     }
 
     func suggest(_ lines:[ScreenLine],scenes:[WorkScene],report:inout WorkReport) {
-        guard !report.reference,report.issues.isEmpty else{return}
+        guard !report.reference else{return}
+        if !report.issues.isEmpty {
+            for i in report.issues.indices where report.issues[i].kind == .empty {
+                if let prompt=prompts[report.issues[i].field] {report.issues[i].message=prompt}
+            }
+            return
+        }
         for (offset,line) in lines.prefix(120).enumerated() {
             guard let label=predict(line.text) else{continue}
             let context=lines[max(0,offset-2)..<min(lines.count,offset+3)]

@@ -67,3 +67,13 @@ export async function waitForHint(text){
   }
   throw Error('Live hint timeout '+text+' / '+document.querySelector('#live-title').textContent+' / '+document.querySelector('#message').textContent)
 }
+
+export function checkEvidence(){
+  const proof=document.querySelector('#live-proof'),text=document.querySelector('#live-text')
+  const suggestion=text.textContent
+  if(!proof.checkVisibility()||!suggestion.includes('观测值'))throw Error('Missing advice')
+  proof.click()
+  if(!/正常|合格|通过/.test(text.textContent))throw Error('Missing screen evidence')
+  proof.click()
+  if(text.textContent!==suggestion)throw Error('Advice was not restored')
+}

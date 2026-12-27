@@ -1,3 +1,4 @@
+import {LiveFrames} from './live-frames.mjs'
 import {createOCR} from './documents.mjs'
 import {advice,sceneName,sensitive} from './live-model.mjs'
 
@@ -5,7 +6,16 @@ const api=window.desktop
 const $=id=>document.getElementById(id)
 let active
 
-function display(title,body=''){
+function display(title,body='',line=''){
+  const proof=$('live-proof')
+  proof.hidden=!line
+  proof.textContent='查看原句'
+  let shown=false
+  proof.onclick=line?()=>{
+    shown=!shown
+    proof.textContent=shown?'查看建议':'查看原句'
+    $('live-text').textContent=shown?'「'+line+'」':body
+  }:null
   $('live-title').textContent=title
   $('live-text').textContent=body
 }
@@ -76,9 +86,10 @@ export function setupLive(toast){
 function watch(current,model,end,failed){
   const {video,worker}=current
   const preview=document.createElement('canvas'),frame=document.createElement('canvas')
-  preview.width=320;preview.height=180
+  preview.width=640;preview.height=360
+  const frames=new LiveFrames(preview.width)
   const context=preview.getContext('2d',{willReadFrequently:true})
-  let last,changed=0,revision=0,processed=0,busy=false,next=0,checking=false,checked=-Infinity
+  let changed=0,revision=0,processed=0,busy=false,next=0,checking=false,checked=-Infinity
   function invalidate(){
     changed=performance.now()
     revision++
@@ -93,9 +104,9 @@ function watch(current,model,end,failed){
         .catch(failed).finally(()=>checking=false)
     }
     if(!video.videoWidth || video.readyState<2)return
-    context.drawImage(video,0,0,320,180)
-    const data=context.getImageData(0,0,320,180).data
-    if(!last||different(last,data)){last=data;invalidate();return}
+    context.drawImage(video,0,0,preview.width,preview.height)
+    const data=context.getImageData(0,0,preview.width,preview.height).data
+    if(frames.change(data)){invalidate();return}
     if(busy||processed===revision||now-changed<700||now<next)return
     const token=revision
     busy=true
@@ -115,7 +126,7 @@ function watch(current,model,end,failed){
       if(current!==active||token!==revision)return
       const hint=advice(model,text,$('live-scene').value)
       processed=token
-      if(hint)display(sceneName(hint.scene)+' · '+hint.field,hint.message)
+      if(hint)display(sceneName(hint.scene)+' · '+hint.field,hint.message,hint.excerpt)
       else display(text.trim()?'已核对可见内容 · 暂无建议':'等待清晰的文字')
     }finally{
       busy=false
@@ -123,10 +134,4 @@ function watch(current,model,end,failed){
     }
   }
   current.timer=setInterval(()=>tick().catch(failed),360)
-}
-function different(a,b){
-  let count=0
-  for(let i=0;i<a.length;i+=4){
-    if(Math.abs(a[i]+a[i+1]+a[i+2]-b[i]-b[i+1]-b[i+2])>55 && ++count>4)return true
-  }
 }

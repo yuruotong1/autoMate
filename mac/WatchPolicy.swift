@@ -32,6 +32,20 @@ struct ScreenPrint {
         luma = gray
     }
 
+    // Used only when a window returns to its previous appearance. Never
+    // ignore the first change because a single digit may look like a caret.
+    func cursorChange(from other:ScreenPrint)->Bool {
+        guard luma.count==other.luma.count else{return false}
+        var left=Self.width,right=0,top=Self.height,bottom=0,count=0
+        for i in luma.indices where abs(Int(luma[i])-Int(other.luma[i]))>=18 {
+            let x=i%Self.width,y=i/Self.width
+            left=min(left,x);right=max(right,x)
+            top=min(top,y);bottom=y;count+=1
+            if right-left>1 || bottom-top>23 {return false}
+        }
+        return bottom-top>=3 && count>=bottom-top
+    }
+
     func differs(from other: ScreenPrint) -> Bool {
         guard !luma.isEmpty, luma.count == other.luma.count else {return true}
         var sum = 0, edited = 0, peak = 0
@@ -53,13 +67,20 @@ struct WatchPolicy {
     static let settle: TimeInterval = 0.7
     static let minFireGap: TimeInterval = 3
     private var observed: ScreenPrint?
+    private var previous: ScreenPrint?
+    private var lastTransition:TimeInterval = -.infinity
     private var processed: ScreenPrint?
     private var lastFireAt: TimeInterval = -.infinity
     private(set) var due: TimeInterval?
 
     mutating func change(_ frame: ScreenPrint, at now: TimeInterval) -> Bool {
         if let observed, !frame.differs(from: observed) {return false}
+        let blink = now-lastTransition<1.6 && previous.map{!frame.differs(from:$0)} == true &&
+            observed.map{frame.cursorChange(from:$0)} == true
+        lastTransition=now
+        previous=observed
         observed = frame
+        if blink {return false}
         if let processed, !frame.differs(from: processed) {
             due = nil
         } else {

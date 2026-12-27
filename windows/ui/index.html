@@ -15,7 +15,11 @@
       </select>
       <button id="live-stop" title="Esc">停止</button>
     </div>
-    <div role="status"><h3 id="live-title"></h3><p id="live-text"></p></div>
+    <div class="row">
+      <h3 id="live-title"></h3>
+      <button id="live-proof" class="link" aria-controls="live-text" hidden>查看原句</button>
+    </div>
+    <p id="live-text" role="status"></p>
   </section>
   <aside>
     <div class="brand"><img src="../generated/icon.png" alt="">桐木</div>

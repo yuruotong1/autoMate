@@ -187,7 +187,14 @@ enum WorkReview {
             let k=clean(rule.label)
             guard !k.isEmpty, used.insert(k).inserted else {continue}
             if report.actions != nil && WorkMinutes.labels.contains(k){continue}
-            let values = data[k] ?? []
+            var values = data[k] ?? []
+            // In a window separate tasks may repeat a label. Only call out
+            // an explicit blank, at its own line, without inferring a group.
+            if input.partial && input.key.hasPrefix("window:") && values.count>1 &&
+                WorkMinutes.labels.contains(k) && rule.expected.isEmpty {
+                guard let blank=values.first(where:{isMissing($0.value)}) else{report.checked+=1;continue}
+                values=[blank]
+            }
             if input.partial && values.isEmpty {continue}
             report.checked+=1
             let at=values.first?.line

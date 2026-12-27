@@ -103,6 +103,13 @@ func verifyScreen() throws {
     precondition(evaluate("回归验证结果正常\n实测偏差 0.2 mm").issues.isEmpty)
     precondition(evaluate("请小周尽快提交复核材料\n截止日期：2027-01-02").issues.isEmpty)
     precondition(evaluate("回归验证结果正常",scene:"plan").issues.isEmpty)
+    let minutes="会议纪要\n待办事项：核对报告\n负责人：小张\n待办事项：查找负责人"
+    precondition(evaluate(minutes).issues.isEmpty)
+    let missing=evaluate(minutes+"\n负责人：").issues.first
+    precondition(missing?.field=="负责人" && missing?.line==6 && missing?.message.contains("姓名")==true)
+    precondition(evaluate(minutes+"\n负责人：小林").issues.isEmpty)
+    precondition(evaluate("测试记录\n证据编号：").issues.first?.message.contains("截图")==true)
+    precondition(evaluate("方法开发计划书\n验证设计：").issues.first?.message.contains("重复次数")==true)
     let cases=try JSONDecoder().decode([String:[String]].self,
         from:Data(contentsOf:URL(fileURLWithPath:"tests/live-cases.json")))
     let labelsByScene=["test":"实际结果","meeting":"截止日期","plan":"验证设计","none":""]
@@ -183,6 +190,22 @@ func verifyScreen() throws {
     RunLoop.main.run(until:Date().addingTimeInterval(0.8))
     precondition(!follow.enabled && follow.snapshot==nil && center.ledger.events.count==3)
     print("PASS live ScreenCaptureKit stream on own test window, project switch and stop")
+
+    let fields=window.contentView!.subviews.compactMap{$0 as? NSTextField}
+    for field in fields {field.stringValue=""}
+    label.stringValue="请小周尽快提交复核材料"
+    window.displayIfNeeded()
+    var activePage:WorkWindow?=WorkWindow(app:original.app,pid:original.pid,id:original.id,title:window.title,frame:original.frame)
+    let live=WorkFollow(center:center,access:{true},front:{fatalError()},browser:{activePage})
+    live.start(web:true)
+    wait{live.snapshot?.report.issues.first?.field=="截止日期"}
+    precondition(live.snapshot?.report.issues.first?.source.hasPrefix("本机识别")==true)
+    label.stringValue="请小周周五前提交复核材料"
+    window.displayIfNeeded()
+    wait{live.snapshot?.report.issues.isEmpty==true}
+    activePage=nil;live.poll()
+    precondition(!live.enabled && live.snapshot==nil && center.ledger.events.count==3)
+    print("PASS live screen text to local suggestion, corrected wording and browser stop")
 }
 try verifyScreen()
 

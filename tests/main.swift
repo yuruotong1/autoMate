@@ -65,6 +65,17 @@ throttle.acknowledge()
 precondition(throttle.change(b,at:0.9) && !throttle.fire(at:2))
 precondition(throttle.change(a,at:2.1) && throttle.due==nil)
 precondition(throttle.change(b,at:2.2) && throttle.fire(at:3.7))
+// A bright blinking caret in a small window used to defer OCR forever.
+var blink=WatchPolicy()
+var strokes=a.luma
+for y in 10...20 {strokes[ScreenPrint.width*y+5] = 0}
+let bar=ScreenPrint(luma:strokes)
+precondition(blink.change(a,at:0) && blink.change(bar,at:0.4))
+precondition(!blink.change(a,at:0.8) && blink.fire(at:1.2))
+blink.acknowledge()
+precondition(!blink.change(bar,at:1.5) && !blink.change(a,at:2.0))
+precondition(blink.change(b,at:2.5) && blink.fire(at:4.3))
+print("PASS blinking caret does not starve recognition or hide later edits")
 var hints=HintBudget()
 precondition(hints.allow("A",at:0) && !hints.allow("A",at:15))
 for (i,key) in ["B","C","D"].enumerated(){precondition(hints.allow(key,at:Double(i+16)))}

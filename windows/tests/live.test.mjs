@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {LiveFrames} from '../ui/live-frames.mjs'
 import {advice,sensitive} from '../ui/live-model.mjs'
 
 const model=JSON.parse(readFileSync(new URL('../generated/live-model.json',import.meta.url)))
@@ -40,4 +41,32 @@ test('shared Chinese page regression cases',()=>{
   for(const [expected,pages] of Object.entries(cases)){
     for(const page of pages)assert.equal(advice(model,page)?.scene||'none',expected,page)
   }
+})
+
+test('a blinking caret settles, but edits and undo still trigger a fresh read',()=>{
+  const frame=new LiveFrames(48)
+  const paper=new Uint8ClampedArray(48*32*4).fill(255)
+  const caret=paper.slice()
+  for(let y=4;y<17;y++)caret.fill(0,(y*48+14)*4,(y*48+15)*4)
+  assert.ok(frame.change(paper,0))
+  assert.ok(frame.change(caret,400))
+  for(let n=2;n<=10;n++)assert.equal(frame.change(n%2?caret:paper,n*400),false)
+  assert.ok(frame.change(caret,8000),'a later one-stroke edit must be read')
+  const digit=caret.slice()
+  digit.fill(0,(10*48+5)*4,(10*48+11)*4)
+  assert.ok(frame.change(digit,8200))
+  assert.ok(frame.change(caret,8600))
+})
+
+test('live meetings locate only explicit blanks and explain what to add',()=>{
+  const page='会议纪要\n待办事项：核对报告\n负责人：小张\n待办事项：查找负责人'
+  assert.equal(advice(model,page),undefined)
+  const hint=advice(model,page+'\n负责人：')
+  assert.equal(hint?.field,'负责人')
+  assert.equal(hint.line,5)
+  assert.match(hint.message,/姓名/)
+  assert.equal(advice(model,page+'\n负责人：小林'),undefined)
+  assert.match(advice(model,page+'\n截止日期：')?.message,/交付日期/)
+  assert.match(advice(model,'测试记录\n证据编号：')?.message,/截图/)
+  assert.match(advice(model,'方法开发计划书\n验证设计：')?.message,/重复次数/)
 })

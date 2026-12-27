@@ -81,7 +81,8 @@ dialog input:not([type=checkbox]){width:100%;margin-top:4px}
 #live,.watching>:not(#live){display:none}
 body.watching{display:block}
 .watching #live{display:block;padding:13px 18px;overflow:auto;height:100%}
-#live .row{font-size:13px;color:var(--accent);margin-bottom:13px}
+#live .row:first-child{font-size:13px;color:var(--accent);margin-bottom:13px}
 #live select{margin-left:auto;color:var(--text)}
 #live select,#live button{padding:4px 9px}
-#live p{margin-top:5px;color:var(--text);font-size:14px}
+#live-proof{font-size:13px;margin-left:auto;padding:0}
+#live p{overflow-wrap:anywhere;margin-top:5px;color:var(--text);font-size:14px}
