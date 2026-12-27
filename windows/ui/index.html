@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>桐木</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside>
+    <div class="brand"><img src="../generated/icon.png" alt="">桐木</div>
+    <nav aria-label="工作台">
+      <button data-page="review"><svg viewBox="0 0 24 24"><path d="M14 3H5v18h14V8l-5-5v5h5M8 14l3 3 5-6"/></svg>核对</button>
+      <button data-page="tasks"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7 12l3 3 6-6"/></svg>待办<span id="count"></span></button>
+      <button data-page="drafts"><svg viewBox="0 0 24 24"><path d="M4 16L17 3l4 4L8 20H4zM14 6l4 4"/></svg>草稿</button>
+    </nav>
+    <section id="recent"></section>
+    <footer>
+      <button id="update" hidden>检查更新</button>
+      <button id="preferences">关于桐木</button>
+    </footer>
+  </aside>
+  <main>
+    <header><h1>核对材料</h1><button id="paste" title="Ctrl + V">粘贴</button><button id="open" class="primary" title="Ctrl + O">打开文件</button></header>
+    <div id="content"></div>
+  </main>
+  <div id="message" role="status" hidden></div>
+  <div id="drop" hidden>松开即可核对</div>
+  <dialog><div id="detail"></div><form method="dialog"><button>关闭</button></form></dialog>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

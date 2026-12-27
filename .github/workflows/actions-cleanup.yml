@@ -1,0 +1,53 @@
+name: Clean Actions storage
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_run:
+    workflows: [Desktop checks, Publish desktop preview]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: actions-storage-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No checkout or execution of PR code in this privileged workflow.
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const repo = context.repo;
+            const now = Date.now();
+            const day = 24 * 60 * 60 * 1000;
+            const older = (date, days) => Date.parse(date) < now - days * day;
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {...repo, per_page: 100});
+            const caches = await github.paginate(github.rest.actions.getActionsCacheList, {...repo, per_page: 100});
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {...repo, per_page: 100});
+            let artifactCount = 0, cacheCount = 0, runCount = 0;
+            for (const artifact of artifacts) {
+              if (artifact.expired || older(artifact.created_at, 1)) {
+                await github.rest.actions.deleteArtifact({...repo, artifact_id: artifact.id});
+                artifactCount++;
+              }
+            }
+            for (const cache of caches) {
+              if (older(cache.last_accessed_at, 7)) {
+                await github.rest.actions.deleteActionsCacheById({...repo, cache_id: cache.id});
+                cacheCount++;
+              }
+            }
+            for (const run of runs) {
+              if (run.status === 'completed' && older(run.updated_at, 7)) {
+                await github.rest.actions.deleteWorkflowRun({...repo, run_id: run.id});
+                runCount++;
+              }
+            }
+            await core.summary.addRaw(`已清理 ${artifactCount} 个临时产物、${cacheCount} 个缓存、${runCount} 条旧运行记录。试用安装包保留在 Releases。`).write();

@@ -5,11 +5,19 @@ import Combine
 final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     var panel:FloatPanel!
     let board=DesktopBoard()
+    let reminders=ReminderPanel()
     var editor:NSWindow?
     var writer:NSWindow?
+    private var writingDocument:WritingDraft?
+    private var writingOwner:WorkProject?
+    private var preparedDraft:WritingDraft?
     var status:NSStatusItem!
     var key:HotKey?
     let model=Assistant()
+    // Desk is created by the synchronous AppKit entry point on the main thread.
+    let updates=MainActor.assumeIsolated {AppUpdates()}
+    var home:NSWindow?
+    lazy var center=WorkCenter(model:model)
     lazy var book=SkillBook(model:model)
     var sizing:AnyCancellable?
     var installed=false
@@ -17,11 +25,23 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     private var shortcutTime:TimeInterval = -1
     private var showingMenu=false
     private var outsideClick:Any?
+    // Finder can send an open event before the floating panel exists.
+    private var readyForDocuments=false
+    private var openedAtLaunch=false
+    func application(_ application:NSApplication,open urls:[URL]){
+        guard !urls.isEmpty else{return}
+        if readyForDocuments {openWork()} else {openedAtLaunch=true}
+        center.read(urls)
+    }
     func applicationDidFinishLaunching(_ event:Notification){
         let menu=NSMenu()
         let item=NSMenuItem();menu.addItem(item)
         let appmenu=NSMenu();item.submenu=appmenu
-        appmenu.addItem(withTitle:"技能库",action:#selector(edit),keyEquivalent:",").target=self
+        appmenu.addItem(withTitle:"工作台",action:#selector(openWork),keyEquivalent:"1").target=self
+        appmenu.addItem(withTitle:"场景与标准",action:#selector(edit),keyEquivalent:",").target=self
+        appmenu.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        updates.addItems(to:appmenu)
+        appmenu.addItem(.separator())
         appmenu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let editItem=NSMenuItem();menu.addItem(editItem)
         let em=NSMenu(title:"编辑");editItem.submenu=em
@@ -46,9 +66,39 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             }
             return event
         }
+        // Persist the initial scene identities once. Imported and edited IDs remain unchanged.
+        if UserDefaults.standard.object(forKey:"local-skills-v1")==nil,!model.pages.isEmpty,
+           let data=try? JSONEncoder().encode(model.pages) {
+            UserDefaults.standard.set(data,forKey:"local-skills-v1")
+        }
+        model.openWork={ [weak self] in self?.openWork() }
+        center.attention={ [weak self] hint in
+            guard let self else{return}
+            self.model.workHint=hint ?? ""
+            self.resize()
+        }
+        center.follow.changed={ [weak self] active in
+            guard let self else{return}
+            if active {self.model.stopRun();self.model.compact=true;self.show(passive:true)}
+            self.model.following=active
+            self.resize()
+        }
+        center.follow.showWork=model.openWork
+        model.taskRequest={ [weak self] in self?.center.captureTask($0) }
+        model.endFollowing={ [weak self] in self?.center.follow.stop() }
+        model.showTasks={ [weak self] in self?.openTasks() }
+        center.reminder={ [weak self] item,early,count in
+            guard let self else{return}
+            self.reminders.present(item,early:early,count:count,open:{[weak self] in self?.openTasks()},delay:{[weak self] in
+                if let item {self?.center.acknowledge(item,delay:true)}
+            })
+        }
+        center.start()
         model.openWriting={ [weak self] skill in self?.writeDocument(skill) }
         model.prepareRun={ [weak self] in
             guard let self else{return}
+            self.center.follow.stop()
+            self.home?.orderOut(nil)
             self.editor?.orderOut(nil)
             self.writer?.close()
             self.board.clear()
@@ -78,7 +128,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         model.expand={ [weak self] in self?.expand() }
         sizing=model.objectWillChange.receive(on:DispatchQueue.main).sink{[weak self] _ in
             guard let self else{return}
-            if self.model.miniSize != self.panel.frame.size || self.model.observing != self.lastWatch {self.resize()}
+            if self.model.miniSize != self.panel.frame.size || (self.model.observing || self.model.following) != self.lastWatch {self.resize()}
         }
         model.update={ [weak self] in DispatchQueue.main.async{self?.resize()} }
         let shortcut=HotKey(key:.space,modifiers:[.option])
@@ -91,6 +141,12 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
                 (self.model.run != nil || ev.window===self.panel || ev.window==nil) {
                 if !ev.isARepeat {self.shortcutPressed()}
                 return nil
+            }
+            if let home=self.home,ev.window===home,home.attachedSheet==nil,
+               ev.modifierFlags.intersection([.command,.control,.shift,.option]) == .command,
+               !(home.firstResponder is NSTextView){
+                if ev.keyCode==9 {self.center.paste();return nil}
+                if ev.keyCode==6,!self.center.undoTitle.isEmpty {self.center.undoRemoval();return nil}
             }
             if ev.window===self.editor,let w=self.editor {
                 let mods=ev.modifierFlags.intersection([.command,.control,.option,.shift])
@@ -116,10 +172,70 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
         if !installed{model.notice="快捷键被占用，请点菜单栏的桐木图标"}
         show(passive:true)
+        updates.reminderChanged={ [weak self] in self?.refreshStatus() }
+        updates.start()
+        readyForDocuments=true
+        if openedAtLaunch || !UserDefaults.standard.bool(forKey:"seen-workspace-v1") {
+            openWork()
+            UserDefaults.standard.set(true,forKey:"seen-workspace-v1")
+        }
     }
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
+    @objc func openTasks(){
+        center.selection=nil
+        openWork()
+        DispatchQueue.main.async{[weak self] in self?.center.taskListRequest+=1}
+    }
+    @objc func openWork(){
+        reminders.hide()
+        shrink()
+        if center.alert==nil {model.workHint=""}
+        if home==nil {
+            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:936,height:635),
+                styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+            w.title="桐木 · 工作台";w.isReleasedWhenClosed=false
+            w.contentView=NSHostingView(rootView:WorkView(center:center,
+                library:{[weak self] in self?.edit()},practice:{[weak self] in self?.demoSkill()},
+                launch:{[weak self] id,source in
+                    guard let self else{return}
+                    let selected=id=="plan" ? Skill.standardPlan : self.model.skills.first{$0.id.uuidString==id}
+                    guard let skill=selected else{return}
+                    if let source {
+                        self.writingDocument?.flush()
+                        guard let draft=self.center.planDraft(from:source,skill:skill.prepared()) else{return}
+                        self.preparedDraft=draft
+                    }
+                    self.writingOwner=self.center.ledger.projects.first{$0.id==self.center.selection}
+                    defer{self.writingOwner=nil;self.preparedDraft=nil}
+                    self.model.launch(skill)
+                }))
+            w.contentMinSize=NSSize(width:820,height:540)
+            w.center();home=w;center.workWindow=w
+        }
+        if home?.isMiniaturized==true {home?.deminiaturize(nil)}
+        NSApp.activate(ignoringOtherApps:true);home?.makeKeyAndOrderFront(nil)
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
+        if let current=sender.orderedWindows.first(where:{w in
+            w.isVisible && (w === home || w === editor || w === writer)
+        }) {
+            (current.attachedSheet ?? current).makeKeyAndOrderFront(nil)
+        }else if model.run != nil || !model.compact {
+            expand()
+        }else{
+            openWork()
+        }
+        return false
+    }
+    private func refreshStatus(){
+        let observing=model.observing || model.following
+        let pending=MainActor.assumeIsolated {updates.hasReminder}
+        status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
+        status.button?.title=pending ? " 有更新":(model.workHint.isEmpty ? "":" •")
+        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(pending ? " · 点击查看更新":"")+(model.following ? " · 正在跟随文档，右键可停止":observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
+    }
     func resize(){
-        let observing=model.observing;lastWatch=observing
+        lastWatch=model.observing || model.following
+        refreshStatus()
         let passiveGuide=model.run != nil && !model.compact
         if passiveGuide && outsideClick==nil {
             outsideClick=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){ [weak self] _ in
@@ -129,9 +245,6 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }else if !passiveGuide,let outsideClick {
             NSEvent.removeMonitor(outsideClick);self.outsideClick=nil
         }
-        status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
-        status.button?.title=""
-        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
         let top=panel.frame.maxY
         let size=model.miniSize
         let limit=(panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
@@ -184,7 +297,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         if panel.isKeyWindow {panel.resignKey()}
         show(passive:true)
     }
-    func hide(){model.stopRun();board.clear();model.cancelWindowChoice();model.stopVoice();model.compact=true;panel.orderOut(nil)}
+    func hide(){center.follow.stop();model.stopRun();board.clear();model.cancelWindowChoice();model.stopVoice();model.compact=true;panel.orderOut(nil)}
     private func shortcutPressed(){
         let now=ProcessInfo.processInfo.systemUptime
         guard now-shortcutTime > 0.12 else{return}
@@ -203,10 +316,15 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let w=NSWindow(contentRect:NSRect(x:0,y:0,width:950,height:660),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
         w.title="桐木 · 写作指导";w.isReleasedWhenClosed=false
         w.delegate=self
-        let document=WritingDraft(skill:skill)
+        let document=preparedDraft ?? WritingDraft(skill:skill,context:writingOwner.map{(center,$0)})
+        writingDocument=document
+        if let project=writingOwner {w.title=project.name+" · "+skill.name}
         w.contentView=NSHostingView(rootView:WritingView(draft:document,external:{ [weak self] in
             document.flush()
             self?.model.launch(skill,external:true)
+        },back:{[weak self] in
+            self?.writer?.close()
+            self?.openWork()
         }))
         w.contentMinSize=NSSize(width:810,height:540)
         w.center();writer=w
@@ -216,15 +334,16 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func windowWillClose(_ event:Notification){
         if let writer,event.object as? NSWindow === writer {
+            writingDocument?.flush();writingDocument=nil
             self.writer=nil
             model.compact=true;show(passive:true)
         }
     }
     @objc func edit(){
-        writer?.close();model.stopRun();collapse()
+        center.follow.stop();writer?.close();model.stopRun();collapse()
         if editor==nil {
             let w=NSWindow(contentRect:NSRect(x:0,y:0,width:830,height:640),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-            w.title="桐木 · 技能库";w.isReleasedWhenClosed=false
+            w.title="桐木 · 场景与标准";w.isReleasedWhenClosed=false
             w.delegate=self
             w.contentView=NSHostingView(rootView:LibraryView(model:model,book:book,
                 draft:Binding(get:{self.book.draft},set:{self.book.edit($0)})))
@@ -235,10 +354,12 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     func windowShouldClose(_ sender:NSWindow)->Bool {sender !== editor || book.flush()}
     func windowDidResignKey(_ notification:Notification){
         guard let window=notification.object as? NSWindow else{return}
+        if window === writer {writingDocument?.flush()}
         if window === editor {book.flush()}
         if window === panel {checkFocus()}
     }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        writingDocument?.flush()
         if editor != nil && !book.flush(){edit();return .terminateCancel}
         return .terminateNow
     }
@@ -248,6 +369,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         guard model.skills.indices.contains(item.tag) else{return}
         model.launch(model.skills[item.tag])
     }
+    @objc func stopFollowing(){center.follow.stop()}
     @objc func endVoice(){model.stopVoice()}
     func actions(controls:Bool)->NSMenu{
         let menu=NSMenu()
@@ -256,19 +378,27 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             let item=menu.addItem(withTitle:name,action:action,keyEquivalent:"")
             item.target=self;item.isEnabled=enabled
         }
+        add("工作台",#selector(openWork))
+        menu.items.last?.keyEquivalent="1"
+        menu.items.last?.image=NSImage(systemSymbolName:"rectangle.grid.2x2",accessibilityDescription:nil)
+        menu.addItem(.separator())
+        add("查看待办",#selector(openTasks))
+        if center.follow.enabled {add("停止跟随文档",#selector(stopFollowing))}
         if controls {
             if panel.isVisible && !model.compact {add("收起到图标",#selector(shrink))}
             if model.run != nil {add("结束指导",#selector(endSkill))}
             if model.listening {add("停止语音输入",#selector(endVoice))}
             add(panel.isVisible ? "隐藏悬浮窗":"显示悬浮窗",#selector(visibility))
-            let skills=menu.addItem(withTitle:"选择技能",action:nil,keyEquivalent:"")
+            let skills=menu.addItem(withTitle:"选择场景",action:nil,keyEquivalent:"")
             skills.submenu=actions(controls:false)
+            menu.addItem(.separator())
+            MainActor.assumeIsolated {updates.addItems(to:menu)}
             menu.addItem(.separator())
             let quit=menu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
             quit.target=NSApp
             return menu
         }
-        let heading=NSMenuItem.sectionHeader(title:"选技能，跟着提示操作")
+        let heading=NSMenuItem.sectionHeader(title:"打开场景")
         menu.addItem(heading)
         for (index,skill) in model.skills.enumerated(){
             let item=menu.addItem(withTitle:String(skill.name.prefix(36)),action:#selector(startSkill(_:)),keyEquivalent:"")
@@ -278,7 +408,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         add(PracticeForm.name,#selector(demoSkill))
         menu.items.last?.image=NSImage(systemSymbolName:"graduationcap",accessibilityDescription:nil)
         menu.addItem(.separator())
-        add("技能库…",#selector(edit))
+        add("场景与标准…",#selector(edit))
         menu.items.last?.keyEquivalent=","
         return menu
     }
@@ -286,6 +416,10 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         showingMenu=true
         defer{showingMenu=false}
         let menu=actions(controls:controls)
+        if !controls {
+            menu.addItem(.separator())
+            MainActor.assumeIsolated {updates.addItems(to:menu)}
+        }
         let limit=panel.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
         let frame=panel.frame
         let x=max(limit.minX+6,min(frame.maxX-menu.size.width,limit.maxX-menu.size.width-6))
@@ -295,7 +429,10 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         menu.popUp(positioning:nil,at:NSPoint(x:x,y:y),in:nil)
     }
     @objc func menuClick(){
-        guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control)==true else {toggle();return}
+        guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control)==true else {
+            if !MainActor.assumeIsolated({updates.showPendingUpdate()}) {toggle()}
+            return
+        }
         if let button=status.button{
             showingMenu=true
             defer{showingMenu=false}
@@ -304,16 +441,58 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func applicationWillTerminate(_ note:Notification){
         if let outsideClick {NSEvent.removeMonitor(outsideClick)}
-        key=nil;model.shutdown();StepClipboard.shared.clean()
+        reminders.hide();center.follow.stop();key=nil;model.shutdown();StepClipboard.shared.clean()
     }
 }
 // Exercise real packaged chat from synthetic partials without starting audio.
+if CommandLine.arguments.contains("--test-updater"){
+    let application=NSApplication.shared
+    application.setActivationPolicy(.accessory)
+    MainActor.assumeIsolated {AppUpdates().testReleaseConfiguration()}
+    exit(0)
+}
 if CommandLine.arguments.contains("--test-voice"){
     let model=Assistant()
     var displayed=""
     model.showReply={text,_ in displayed=text}
     model.listening=true;model.compact=false;model.recording=true
     func wait(_ seconds:Double){RunLoop.main.run(until:Date().addingTimeInterval(seconds))}
+    if !LocalChecker.hasModel {
+        func testCommands() {
+            let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer {try? FileManager.default.removeItem(at:dir)}
+            let center=WorkCenter(model:model,store:dir.appendingPathComponent("test.json"))
+            let now=Date()
+            var tasks=0,work=0
+            model.taskRequest={center.captureTask($0,now:now)}
+            model.showTasks={tasks+=1}
+            model.openWork={work+=1}
+            func until(_ done:()->Bool) {
+                let limit=Date().addingTimeInterval(5)
+                while !done() && Date()<limit {wait(0.03)}
+                precondition(done() && !model.working)
+            }
+            model.voice.hear("十分钟后提醒我")
+            model.voice.hear("十分钟后提醒我跟进回信")
+            until {displayed.contains("已记下")}
+            precondition(center.ledger.todos.count==1 && center.ledger.todos.first?.due==now.addingTimeInterval(600))
+            model.voice.hear("十分钟后提醒我跟进回信")
+            until {displayed.contains("已经记过")}
+            model.voice.hear("查看待办")
+            until {tasks==1}
+            model.voice.hear("打开工作台。")
+            until {work==1}
+            precondition(model.listening && center.ledger.todos.count==1)
+            model.voice.hear("停止监听。")
+            until {!model.listening}
+            model.listening=true;model.voice.hear("帮我记一下取消的任务");model.stopVoice();wait(1.1)
+            precondition(!model.listening && center.ledger.todos.count==1)
+            model.shutdown()
+        }
+        testCommands()
+        print("PASS offline simulated voice reminders, duplicate prevention, navigation, stop and cancellation")
+        exit(0)
+    }
     func answer(_ pattern:String){
         let limit=Date().addingTimeInterval(27)
         while model.working && Date()<limit {wait(0.03)}
@@ -458,6 +637,18 @@ if let flag=CommandLine.arguments.firstIndex(of:"--test-writing"),CommandLine.ar
         do{try book.importPackage(SkillImport.load(url));exit(1)}catch SkillImport.Failure.duplicate{}
         precondition(prefs.data(forKey:"local-skills-v1")==before)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let doc=folder.appendingPathComponent("copy.docx")
+        try reopened.export(.word,to:doc)
+        let exported=try WorkInput.file(doc)
+        precondition(exported.text.contains("本地测试用方法名称"))
+        if reopened.total>1 {precondition(exported.text.contains("待补充"))}
+        precondition(!exported.text.contains(folder.path))
+        for f in task.steps.flatMap({$0.writing ?? []}) {
+            if let example=f.example,example.count>10,!reopened.markdown.contains(example) {
+                precondition(!exported.text.contains(example))
+            }
+        }
+        print("PASS Word draft export without examples or local paths")
         let invalid=folder.appendingPathComponent("test.json")
         try #"{"name":"unsafe","steps":[{"name":"test","files":["../bad.md"]}]}"#.write(to:invalid,atomically:true,encoding:.utf8)
         do{_=try SkillImport.load(invalid);exit(1)}catch SkillImport.Failure.files{}
@@ -688,7 +879,11 @@ if CommandLine.arguments.contains("--test-bridge"){
     precondition(model.miniSize==RunPanel.size && model.run?.index==1)
     model.stopRun()
     precondition(model.compact && model.run==nil)
+    let launcher=FloatPanel.make(model:model,showMenu:{})
+    precondition(!launcher.canBecomeKey)
     model.compact=false
+    precondition(launcher.canBecomeKey)
+    print("PASS compact launcher never takes the keyboard, expanded input accepts focus")
     model.editText("新输入")
     precondition(model.item==nil && model.miniSize==original)
     print("PASS compact, voice layout, fixed width, draft, steps, reset")
@@ -702,4 +897,7 @@ let application=NSApplication.shared
 let desk=Desk()
 application.setActivationPolicy(.accessory)
 application.delegate=desk
+#if FINDER_TEST
+installDeliveryProbe(desk)
+#endif
 application.run()

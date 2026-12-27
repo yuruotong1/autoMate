@@ -1,0 +1,105 @@
+name: Publish desktop preview
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.6.0 (leave empty to use mac/Info.plist)'
+        type: string
+        required: false
+      notes:
+        description: 'What changed in this preview'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# Publish one complete release at a time. Failed builds never advance the feed.
+concurrency:
+  group: desktop-preview-publish
+  cancel-in-progress: false
+
+env:
+  AUTOMATE_VERSION: ${{ inputs.version }}
+  AUTOMATE_UPDATE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set shared build number
+        shell: pwsh
+        run: |
+          if (!$env:AUTOMATE_UPDATE_PUBLIC_KEY) { throw 'Missing update key' }
+          "AUTOMATE_BUILD=$([int]$env:GITHUB_RUN_NUMBER + 27)" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/windows
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: windows-installer
+          path: windows/dist/Tongmu-*-win-x64.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  release:
+    needs: windows
+    permissions:
+      contents: write
+      actions: write
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      AUTOMATE_UPDATE_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/desktop-updates/appcast.xml
+      PACKAGE: ${{ github.workspace }}/assist/.build/preview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: arm64
+      - name: Validate release configuration
+        run: |
+          test -n "$AUTOMATE_UPDATE_PUBLIC_KEY" || { echo 'Run bash mac/setup-updates.sh once before publishing.' >&2; exit 1; }
+          echo "AUTOMATE_BUILD=$((GITHUB_RUN_NUMBER + 27))" >> "$GITHUB_ENV"
+      - name: Test and build
+        run: |
+          npm ci --prefix assist --ignore-scripts --no-audit --no-fund
+          npm test --prefix assist
+          node --test tests/steps.mjs
+          python3 -m unittest discover -s tests -p 'test_updates.py' -v
+          bash mac/package.sh "$PACKAGE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: ${{ env.PACKAGE }}
+      - name: Sign and publish preview
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/automate-update.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key"
+          unset SPARKLE_PRIVATE_KEY
+          if [[ -z "$RELEASE_NOTES" ]]; then RELEASE_NOTES=$(git log -1 --format=%s); fi
+          printf '%s\n' "$RELEASE_NOTES" > "$PACKAGE/release-notes.txt"
+          bash mac/sign-release.sh "$PACKAGE" "$key" "$GITHUB_REPOSITORY"
+          bash tests/updates.sh "$PACKAGE" "$key"
+          node windows/sign.mjs "$PACKAGE" "$key" "$GITHUB_REPOSITORY"
+          bash mac/publish-release.sh "$PACKAGE" "$key" "$GITHUB_REPOSITORY"
+          tag=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).tag' "$PACKAGE/release.json")
+          printf '试用版已发布：[下载安装包](https://github.com/%s/releases/tag/%s)\n' "$GITHUB_REPOSITORY" "$tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Delete temporary installer
+        if: always() && needs.windows.outputs.artifact != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.windows.outputs.artifact }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"

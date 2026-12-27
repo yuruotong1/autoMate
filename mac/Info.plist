@@ -6,13 +6,45 @@
 <key>CFBundleIconFile</key><string>autoMate.icns</string>
 <key>CFBundleName</key><string>桐木</string>
 <key>CFBundleDisplayName</key><string>桐木</string>
-<key>CFBundleVersion</key><string>17</string>
-<key>CFBundleShortVersionString</key><string>0.4.4</string>
+<key>CFBundleVersion</key><string>28</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
+<key>CFBundleDocumentTypes</key>
+<array><dict>
+    <key>CFBundleTypeName</key><string>核对材料</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array>
+        <string>org.openxmlformats.wordprocessingml.document</string>
+        <string>com.microsoft.word.doc</string>
+        <string>com.adobe.pdf</string>
+        <string>public.rtf</string>
+        <string>public.plain-text</string>
+        <string>net.daringfireball.markdown</string>
+        <string>public.comma-separated-values-text</string>
+        <string>public.tab-separated-values-text</string>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>public.heic</string>
+        <string>public.heif</string>
+        <string>public.tiff</string>
+        <string>org.webmproject.webp</string>
+    </array>
+</dict></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>
+<key>SUFeedURL</key><string>https://raw.githubusercontent.com/yuruotong1/autoMate/desktop-updates/appcast.xml</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUScheduledCheckInterval</key><integer>3600</integer>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUAllowsAutomaticUpdates</key><false/>
+<key>SUEnableSystemProfiling</key><false/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUAllowsPackageUpdates</key><false/>
 <key>NSMicrophoneUsageDescription</key><string>点击麦克风开始连续对话，停顿后自动提交，点停止结束。</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>在本机识别中文语音，自动分句并在本机回复。</string>
-<key>NSScreenCaptureUsageDescription</key><string>语音询问画面时在本机读取当前整屏，或分析你明确选择的窗口。不采集系统声音。</string>
+<key>NSScreenCaptureUsageDescription</key><string>开启跟随时在本机核对前台文档窗口。主动询问画面或启动逐步指导时读取当前显示器。不采集系统声音。</string>
 </dict></plist>

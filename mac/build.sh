@@ -7,6 +7,17 @@ if [ ! -d assist/node_modules ]; then (cd assist && npm ci --ignore-scripts --no
 out="${1:-$PWD/assist/.build/桐木.app}"
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources/assist/.build/data"
 res="$out/Contents/Resources"
+link=(-O)
+if [[ -n "${AUTOMATE_UPDATE_PUBLIC_KEY:-}" ]]; then
+sparkle=$(bash mac/sparkle.sh)
+mkdir -p "$out/Contents/Frameworks"
+/usr/bin/rsync -a --delete "$sparkle/Sparkle.framework/" "$out/Contents/Frameworks/Sparkle.framework/"
+cp "$sparkle/LICENSE" "$res/Sparkle-LICENSE"
+link+=(-F "$out/Contents/Frameworks" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+elif [[ -e "$out/Contents/Frameworks/Sparkle.framework" ]]; then
+ echo "Choose a fresh output directory for a build without updates" >&2
+ exit 1
+fi
 cp imgs/logo.png "$res/logo.png"
 icons="$PWD/assist/.build/autoMate.iconset"
 mkdir -p "$icons"
@@ -36,9 +47,12 @@ ICNS
 cp vendor/Marigold/LICENSE "$res/Marigold-LICENSE"
 cp vendor/OpenSkydive/LICENSE "$res/OpenSkydive-LICENSE"
 cp LICENSE "$res/LICENSE"
+if [[ -n "${NODE_NOTICE:-}" ]]; then cp "$NODE_NOTICE" "$res/Node-LICENSE"; fi
+if [[ -n "${DEPENDENCY_NOTICE:-}" ]]; then cp "$DEPENDENCY_NOTICE" "$res/Dependencies.txt"; fi
 cp vendor/HotKey/LICENSE "$res/HotKey-LICENSE"
 cp vendor/OpenQuack/LICENSE "$res/OpenQuack-LICENSE"
 cp mac/Info.plist "$out/Contents/"
+python3 mac/update_feed.py configure "$out/Contents/Info.plist"
 node --input-type=module -e "import {DEFAULTS} from './studio-model.mjs';console.log(JSON.stringify(DEFAULTS))" > "$res/samples.json"
 cp match.mjs studio-model.mjs "$res/"
 cp assist/{hub,desktop,vision,chat}.mjs assist/package.json "$res/assist/"
@@ -67,7 +81,8 @@ if [ ! -e "$out/Contents/MacOS/node" ]; then cp "$(command -v node)" "$out/Conte
 if [[ -n "${LITERT_LIB:-}" ]]; then
  bash mac/build-chat.sh "$out/Contents"
 fi
-swiftc -O -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 mac/*.swift vendor/HotKey/*.swift -o "$out/Contents/MacOS/Tongmu"
+swiftc "${link[@]}" -file-prefix-map "$PWD"=. -debug-prefix-map "$PWD"=. -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 \
+ mac/*.swift vendor/HotKey/*.swift -o "$out/Contents/MacOS/Tongmu"
 codesign --force -s - "$out/Contents/MacOS/node"
 codesign --force -s - "$out"
 codesign --verify --deep --strict "$out"

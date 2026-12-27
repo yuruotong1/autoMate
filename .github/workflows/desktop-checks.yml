@@ -1,0 +1,54 @@
+name: Desktop checks
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+  push:
+    branches: [master]
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/windows
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: arm64
+      - name: Test workflow and release metadata
+        run: |
+          npm ci --prefix assist --ignore-scripts --no-audit --no-fund
+          npm test --prefix assist
+          node --test tests/steps.mjs
+          python3 -m unittest discover -s tests -p 'test_updates.py' -v
+          for script in mac/*.sh tests/*.sh; do bash -n "$script"; done
+      - name: Check workspace, file rechecks and recovery
+        run: |
+          bash tests/workspace.sh
+          bash tests/center.sh
+      - name: Create disposable test key
+        run: |
+          echo "AUTOMATE_UPDATE_PUBLIC_KEY=$(node mac/update-key.mjs generate "$RUNNER_TEMP/update-test.key")" >> "$GITHUB_ENV"
+      - name: Build and test unpacked application
+        run: bash mac/package.sh "$RUNNER_TEMP/package"
+      - name: Sign and verify update assets
+        run: |
+          bash mac/sign-release.sh "$RUNNER_TEMP/package" "$RUNNER_TEMP/update-test.key" "$GITHUB_REPOSITORY"
+          bash tests/updates.sh "$RUNNER_TEMP/package" "$RUNNER_TEMP/update-test.key"
+      - name: Remove disposable signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/update-test.key"
