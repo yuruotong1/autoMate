@@ -65,6 +65,7 @@ final class WorkCenter:ObservableObject {
     @Published var message=""
     @Published private(set) var loading=false
     private var polling=false
+    private var rescan=false
     var busy:Bool {loading || polling}
     @Published private(set) var alert:WorkTodo?
     @Published private(set) var alertCount=0
@@ -77,7 +78,18 @@ final class WorkCenter:ObservableObject {
     lazy var follow=WorkFollow(center:self)
     private var inputs=[String:WorkInput]()
     private var damaged=false
-    private let file:URL
+    private let storage:WorkStore
+    @Published var recoveryNotice=""
+    @Published private(set) var undoTitle=""
+    @Published private(set) var restoredTitle=""
+    private var removals=[(title:String,action:()throws->Bool)]()
+    private var expiry:DispatchWorkItem?
+    var storageProblem:String? {
+        if damaged {return "无法打开工作台，已停止保存并保护原文件。"}
+        if storage.unprotected {return "本机恢复副本暂时不可用。请检查磁盘空间和访问权限。"}
+        return nil
+    }
+    func showStorage(){NSWorkspace.shared.open(storage.file.deletingLastPathComponent())}
     private var pages:AnyCancellable?
     private var timer:Timer?
     var attention:((String?)->Void)?
@@ -89,9 +101,12 @@ final class WorkCenter:ObservableObject {
     private var wakeObserver:NSObjectProtocol?
     weak var workWindow:NSWindow?
     init(model:Assistant,store:URL?=nil){
-        file=store ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-            .appendingPathComponent("桐木/Workspace/records.json")
-        do{ledger=try WorkLedger.load(file)}
+        storage=WorkStore(store ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+            .appendingPathComponent("桐木/Workspace/records.json"))
+        do{
+            ledger=try storage.load()
+            if storage.recovered {recoveryNotice="已从本机副本恢复工作台"}
+        }
         catch{damaged=true;message=error.localizedDescription}
         // Do not surface yesterday's deadlines or use unverified evidence
         // until the first pass has re-read each linked document.
@@ -144,8 +159,10 @@ final class WorkCenter:ObservableObject {
                     self.suspend(source.key)
                 }
             }
-            self?.polling=false
-            self?.refreshAlerts(now)
+            guard let self else{return}
+            self.polling=false
+            if self.rescan {self.rescan=false;self.tick()}
+            else {self.refreshAlerts(now)}
         }
     }
     func waiting(_ task:WorkTodo)->Bool {
@@ -176,7 +193,7 @@ final class WorkCenter:ObservableObject {
         do{
             var next=ledger
             try body(&next)
-            try next.save(file)
+            try storage.save(next)
             ledger=next;message=""
             if alert != nil {refreshAlerts(Date())}
             return true
@@ -340,21 +357,79 @@ final class WorkCenter:ObservableObject {
         if let restored=pendingSources.removeValue(forKey:key){sources[key]=restored}
         check(input)
     }
+    func dismissUndo(){
+        expiry?.cancel();expiry=nil;removals.removeAll();undoTitle="";restoredTitle=""
+    }
+    private func displayUndo(restored:String=""){
+        expiry?.cancel()
+        undoTitle=removals.last?.title ?? ""
+        restoredTitle=restored
+        let timeout=DispatchWorkItem{[weak self] in self?.dismissUndo()}
+        expiry=timeout
+        DispatchQueue.main.asyncAfter(deadline:.now()+(removals.isEmpty ? 3:30),execute:timeout)
+    }
+    @discardableResult func undoRemoval()->Bool {
+        guard let last=removals.last else{return false}
+        do {
+            guard try last.action() else{return false}
+            removals.removeLast()
+            displayUndo(restored:last.title)
+            // A scan already in progress holds the pre-undo file revisions.
+            if polling {rescan=true}
+            else {tick()}
+            return true
+        }catch{message=error.localizedDescription;return false}
+    }
+    @discardableResult func removeTask(_ task:WorkTodo)->Bool {
+        guard let existing=ledger.todos.first(where:{$0.id==task.id}) else{return false}
+        return remove("待办「"+existing.title+"」",keys:[]){$0.removeTask(task)}
+    }
     @discardableResult func forget(_ key:String)->Bool{
-        guard change({$0.forgetReport(key)}) else{return false}
-        inbox.removeAll{$0.id==key}
-        notes[key]=nil
-        if noteSource?.id==key {noteSource=nil}
-        inputs[key]=nil;pendingSources[key]=nil;releaseSource(key);return true
+        guard let report=inbox.first(where:{$0.id==key}) ?? ledger.reports.first(where:{$0.id==key}) else{return false}
+        return remove("记录「"+report.title+"」",keys:[key]){$0.forgetReport(key)}
     }
     func removeProject(_ id:UUID)->Bool {
+        guard let project=ledger.projects.first(where:{$0.id==id}) else{return false}
         let keys=Set(ledger.reports.filter{$0.project==id}.map(\.id)+inbox.filter{$0.project==id}.map(\.id))
-        guard change({$0.remove(id)}) else{return false}
+        guard remove("项目「"+project.name+"」",keys:keys,project:project,{$0.remove(id)}) else{return false}
         follow.stop()
-        inbox.removeAll{keys.contains($0.id)}
-        if noteSource?.project==id {noteSource=nil}
-        for key in keys {inputs[key]=nil;pendingSources[key]=nil;releaseSource(key);notes[key]=nil}
         selection=nil
+        return true
+    }
+    private func remove(_ title:String,keys:Set<String>,project:WorkProject?=nil,_ body:(inout WorkLedger)->Void)->Bool {
+        let before=ledger
+        guard change(body) else{return false}
+        let delta=WorkRemoval(before,after:ledger,project:project,keys:keys)
+        let unfiled=inbox.filter{keys.contains($0.id)}
+        let original=inputs.filter{keys.contains($0.key)}
+        let suggestions=notes.filter{keys.contains($0.key)}
+        let active=noteSource.flatMap{keys.contains($0.id) ? $0:nil}
+        let watched=sources.filter{keys.contains($0.key)}
+        let pending=pendingSources.filter{keys.contains($0.key)}
+        inbox.removeAll{keys.contains($0.id)}
+        if active != nil {noteSource=nil}
+        for key in keys {inputs[key]=nil;pendingSources[key]=nil;releaseSource(key);notes[key]=nil}
+        let action:()throws->Bool={ [weak self] in
+            guard let self else{return false}
+            guard keys.allSatisfy({self.inputs[$0]==nil && self.sources[$0]==nil && self.reading[$0]==nil}),
+                  !self.inbox.contains(where:{keys.contains($0.id)}) else{throw WorkRemoval.Conflict.changed}
+            guard self.change({try delta.restore(&$0)}) else{return false}
+            self.inbox.insert(contentsOf:unfiled,at:0)
+            self.inputs.merge(original){current,_ in current}
+            self.notes.merge(suggestions){current,_ in current}
+            if self.noteSource==nil {self.noteSource=active}
+            for (key,file) in pending {self.pendingSources[key]=WorkFile(file.url,parent:file.parent)}
+            for (key,file) in watched {
+                self.sources[key]=WorkFile(file.url,parent:file.parent)
+                self.suspend(key)
+            }
+            for key in delta.files.keys where watched[key]==nil {self.missing.insert(key)}
+            if let project,self.selection==nil {self.selection=project.id}
+            return true
+        }
+        let suffix=delta.taskOnly || delta.tasks.isEmpty ? "":"和 "+String(delta.tasks.count)+" 条待办"
+        removals.append((title+suffix,action))
+        displayUndo()
         return true
     }
     func refresh(_ project:UUID){

@@ -16,7 +16,7 @@ for(const path of readdirSync(root,{recursive:true})){
   const file=join(root,path)
   const stat=lstatSync(file)
   assert.ok(!stat.isSymbolicLink(),path)
-  assert.doesNotMatch(path,/(?:^|\/)(?:\.env|\.git|\.DS_Store|outputs|records\.json|[^/]+\.(?:litertlm|onnx|gguf|sqlite|pem|p12))$/i)
+  assert.doesNotMatch(path,/(?:^|\/)(?:\.env|\.git|\.DS_Store|outputs|records\.json(?:\.[^/]+)?|\.write-[^/]+|[^/]+\.(?:litertlm|onnx|gguf|sqlite|pem|p12))$/i)
   if(stat.isFile())assert.ok(!readFileSync(file).includes(Buffer.from(homedir()+'/')),'Personal path in '+path)
 }
 const queries=['检查测试记录','检查会议纪要','先别检查会议纪要','你好','不匹配的提问']

@@ -129,10 +129,11 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
                 if !ev.isARepeat {self.shortcutPressed()}
                 return nil
             }
-            if let home=self.home,ev.window===home,ev.keyCode==9,home.attachedSheet==nil,
+            if let home=self.home,ev.window===home,home.attachedSheet==nil,
                ev.modifierFlags.intersection([.command,.control,.shift,.option]) == .command,
                !(home.firstResponder is NSTextView){
-                self.center.paste();return nil
+                if ev.keyCode==9 {self.center.paste();return nil}
+                if ev.keyCode==6,!self.center.undoTitle.isEmpty {self.center.undoRemoval();return nil}
             }
             if ev.window===self.editor,let w=self.editor {
                 let mods=ev.modifierFlags.intersection([.command,.control,.option,.shift])

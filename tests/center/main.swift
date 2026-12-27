@@ -529,3 +529,105 @@ func continuity() throws {
     print("PASS replacing watched document with another project stops access and isolates reminders")
 }
 try continuity()
+
+func recovery() throws {
+    let dir=URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("restore")
+    let file=dir.appendingPathComponent("records.json")
+    let mirror=file.appendingPathExtension("recovery")
+    let checksum=file.appendingPathExtension("sha256")
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let legacy=WorkProject(name:"恢复测试",code:"RC-35")
+    var state=WorkLedger()
+    try state.setProject(legacy)
+    try state.save(file)
+    let center=WorkCenter(model:model,store:file)
+    let stale=WorkCenter(model:model,store:file)
+    func bytes(_ url:URL)->Data {try! Data(contentsOf:url)}
+    precondition(bytes(mirror)==bytes(file))
+    let minutes=dir.appendingPathComponent("RC-35 会议纪要.txt")
+    let text="""
+    会议时间：2027-03-01
+    参会人员：小陈
+    会议议题：检查
+    待办事项：记录复核
+    负责人：小陈
+    截止日期：2028-03-01
+    """
+    try Data(text.utf8).write(to:minutes)
+    center.read([minutes]);wait{!center.busy}
+    let task=center.ledger.todos[0],key=task.source!
+    let draft=ProjectDraft(project:legacy.id,template:UUID(),chapter:UUID(),answers:["first":"草稿"],completed:1,total:3)
+    precondition(center.change{try $0.saveDraft(draft,name:"测试")})
+    precondition(!stale.change{$0.remove(legacy.id)} && !stale.message.isEmpty)
+    precondition(bytes(mirror)==bytes(file))
+    for path in [file,mirror,checksum] {
+        let attrs=try FileManager.default.attributesOfItem(atPath:path.path)
+        precondition(attrs[.posixPermissions] as? Int == 0o600)
+    }
+    let damaged=Data("{".utf8)
+    try damaged.write(to:file,options:.atomic)
+    precondition(!center.removeProject(legacy.id) && center.undoTitle.isEmpty)
+    let restored=WorkCenter(model:model,store:file)
+    precondition(restored.storageProblem==nil && !restored.recoveryNotice.isEmpty)
+    let preserved=try FileManager.default.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil)
+        .filter{$0.lastPathComponent.hasPrefix("records.json.damaged-")}
+    precondition(preserved.count==1 && bytes(preserved[0])==damaged)
+    precondition(restored.ledger.drafts?[draft.key]==draft && restored.ledger.todos==[task] && restored.waiting(task))
+    restored.tick();wait{!restored.busy}
+    precondition(!restored.waiting(task))
+    print("PASS legacy import, private files, stale writer rejected, original preserved and verified mirror recovered")
+    precondition(restored.removeTask(task))
+    try Data(text.replacingOccurrences(of:"2028-03-01",with:"2028-06-12").utf8).write(to:minutes,options:.atomic)
+    restored.tick();wait{!restored.busy}
+    precondition(restored.ledger.todos.isEmpty)
+    let other=WorkTodo(project:WorkTodo.personal,title:"独立待办")
+    precondition(restored.change{$0.changeTask(other)})
+    precondition(restored.undoRemoval() && !restored.undoRemoval())
+    precondition(restored.ledger.todos.count==2 && restored.ledger.todos.contains(other))
+    let changed=restored.ledger.todos.first{$0.id==task.id}!
+    precondition(changed.due==WorkLedger.parseDate("2028-06-12") && changed.due != task.due)
+    precondition(restored.forget(key) && restored.ledger.todos==[other] && !restored.isFollowing(key))
+    precondition(restored.undoRemoval() && restored.waiting(changed) && restored.isFollowing(key))
+    wait{!restored.busy}
+    precondition(!restored.waiting(changed) && restored.ledger.todos.contains(changed),"missing=\(restored.missing) stale=\(String(describing:restored.ledger.stale)) \(restored.message)")
+    precondition(restored.removeProject(legacy.id))
+    precondition(restored.ledger.todos==[other] && !String(decoding:bytes(mirror),as:UTF8.self).contains("RC-35"))
+    var edited=other
+    edited.done=true
+    precondition(restored.change{$0.changeTask(edited)})
+    precondition(restored.undoRemoval() && restored.ledger.todos.contains(edited))
+    wait{!restored.busy}
+    precondition(restored.ledger.drafts?[draft.key]==draft && restored.ledger.todos.contains(changed))
+    precondition(restored.isFollowing(key) && restored.ledger.projects==[legacy])
+    print("PASS undo task with changed deadline, undo source and project without reverting unrelated edits")
+    precondition(restored.forget(key))
+    restored.read([minutes]);wait{!restored.busy}
+    precondition(!restored.undoRemoval() && restored.ledger.reports.count==1 && restored.ledger.todos.count==2)
+    restored.dismissUndo()
+    precondition(restored.removeTask(edited) && restored.undoTitle.contains(edited.title))
+    precondition(restored.removeProject(legacy.id) && restored.undoTitle.contains("1 条待办"))
+    precondition(restored.undoRemoval() && restored.restoredTitle.contains(legacy.name))
+    precondition(restored.undoTitle.contains(edited.title) && restored.undoRemoval())
+    wait{!restored.busy}
+    precondition(restored.ledger.todos.contains(edited) && restored.undoTitle.isEmpty)
+    precondition(restored.removeTask(edited))
+    restored.dismissUndo()
+    precondition(!restored.undoRemoval() && !restored.ledger.todos.contains(edited))
+    print("PASS consecutive named removals and reverse-order undo, explicit dismissal")
+    restored.stopFollowing(key)
+    try FileManager.default.removeItem(at:file)
+    let missing=WorkCenter(model:model,store:file)
+    precondition(!missing.recoveryNotice.isEmpty && !missing.isFollowing(key) && missing.ledger.files?.isEmpty==true)
+    try damaged.write(to:mirror)
+    let repaired=WorkCenter(model:model,store:file)
+    precondition(repaired.storageProblem==nil && bytes(mirror)==bytes(file))
+    let another=try JSONEncoder().encode(WorkLedger())
+    try another.write(to:mirror)
+    try damaged.write(to:file)
+    let refused=WorkCenter(model:model,store:file)
+    precondition(refused.storageProblem != nil && !refused.change{$0.changeTask(other)})
+    precondition(bytes(file)==damaged && bytes(mirror)==another)
+    print("PASS reimport conflict, no stale links, mirror repair and fail closed on mismatched recovery data")
+}
+try recovery()

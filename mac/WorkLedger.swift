@@ -79,7 +79,7 @@ struct WorkLedger: Codable {
         events.insert(WorkEvent(project:project,date:now,text:text,source:source),at:0)
         events=Array(events.prefix(1500))
     }
-    mutating func setProject(_ project:WorkProject)throws {
+    func validateProject(_ project:WorkProject)throws {
         let normalized=WorkReview.clean(project.name)
         let code=WorkReview.clean(project.code)
         guard normalized.count>=2, normalized.count<=80, code.isEmpty || (2...80).contains(code.count) else{
@@ -87,6 +87,9 @@ struct WorkLedger: Codable {
         }
         guard !projects.contains(where:{p in p.id != project.id &&
             (WorkReview.clean(p.name)==normalized || (!code.isEmpty && WorkReview.clean(p.code)==code))}) else{throw Error.duplicate}
+    }
+    mutating func setProject(_ project:WorkProject)throws {
+        try validateProject(project)
         if let index=projects.firstIndex(where:{$0.id==project.id}) {
             projects[index]=project
             log(project.id,"更新项目要求")
@@ -201,7 +204,7 @@ struct WorkLedger: Codable {
         if !report.partial {syncTasks(report,project:project)}
         return true
     }
-    private mutating func syncTasks(_ report:WorkReport,project:UUID){
+    mutating func syncTasks(_ report:WorkReport,project:UUID){
         let source=report.id
         let actions=report.actions ?? []
         let titles=Set(actions.map{WorkReview.clean($0.title)})

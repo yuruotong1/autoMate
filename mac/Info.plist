@@ -6,8 +6,8 @@
 <key>CFBundleIconFile</key><string>autoMate.icns</string>
 <key>CFBundleName</key><string>桐木</string>
 <key>CFBundleDisplayName</key><string>桐木</string>
-<key>CFBundleVersion</key><string>23</string>
-<key>CFBundleShortVersionString</key><string>0.5.5</string>
+<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleShortVersionString</key><string>0.5.6</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>

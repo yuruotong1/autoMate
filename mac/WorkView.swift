@@ -310,6 +310,7 @@ struct WorkView:View {
             VStack(spacing:0){
                 header
                 Divider()
+                WorkNotice(center:center)
                 if !center.message.isEmpty {Text(center.message).foregroundStyle(amber).padding(10).textSelection(.enabled)}
                 if let alert=center.alert {
                     HStack {
@@ -473,7 +474,7 @@ private struct ProjectForm:View {
                     Button("删除项目",role:.destructive){deleting=true}
                     .confirmationDialog("同时清除该项目的草稿、待办和核对记录，原始文件会保留。",isPresented:$deleting){
                         Button("删除项目和记录",role:.destructive){
-                            if center.removeProject(draft.id){dismiss()}
+                            if center.removeProject(draft.id){dismiss()}else{error=center.message}
                         }
                     }
                 }
@@ -532,8 +533,9 @@ private struct TaskForm:View {
                 Toggle("提前 30 分钟再提醒一次",isOn:$warn).disabled(due.timeIntervalSinceNow<=1800)
                 Text("桐木运行时提醒，错过的提醒在下次启动时显示。").font(.caption).foregroundStyle(muted)
             }
+            if !center.message.isEmpty {Text(center.message).foregroundStyle(amber).font(.callout)}
             HStack {
-                if exists {Button("移除",role:.destructive){if center.change({state in state.removeTask(task)}){dismiss()}}}
+                if exists {Button("移除",role:.destructive){if center.removeTask(task){dismiss()}}}
                 Spacer()
                 Button("取消"){dismiss()}.keyboardShortcut(.cancelAction)
                 Button("保存"){
@@ -662,6 +664,7 @@ private struct ReportDetail:View {
                 }
             }
             Divider()
+            if !center.message.isEmpty && !correcting {Text(center.message).foregroundStyle(amber).font(.caption)}
             HStack{
                 if center.isFollowing(current.id) {
                     if center.missing.contains(current.id) {
@@ -789,5 +792,40 @@ private struct WindowReview:View {
             }
             HStack{Spacer();Button("完成"){dismiss()}.keyboardShortcut(.defaultAction)}
         }.padding(24).frame(width:620,height:420)
+    }
+}
+
+private struct WorkNotice:View {
+    @ObservedObject var center:WorkCenter
+    var body:some View {
+        if let problem=center.storageProblem {
+            HStack {
+                Label(problem,systemImage:"exclamationmark.triangle")
+                Spacer()
+                Button("打开记录文件夹"){center.showStorage()}
+            }.padding(12).background(amber.opacity(0.1))
+        }else if !center.recoveryNotice.isEmpty {
+            HStack {
+                Label(center.recoveryNotice,systemImage:"checkmark.circle")
+                Spacer()
+                Button("知道了"){center.recoveryNotice=""}
+            }.padding(12).background(pine.opacity(0.08))
+        }
+        if !center.undoTitle.isEmpty || !center.restoredTitle.isEmpty {
+            HStack(spacing:16){
+                VStack(alignment:.leading,spacing:4){
+                    if !center.restoredTitle.isEmpty {
+                        Label("已恢复"+center.restoredTitle,systemImage:"checkmark.circle").foregroundStyle(pine)
+                    }
+                    if !center.undoTitle.isEmpty {Text("已移除"+center.undoTitle)}
+                }.lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if !center.undoTitle.isEmpty {
+                    Button("撤销"){center.undoRemoval()}.help("恢复"+center.undoTitle+" (⌘Z)")
+                }
+                Button{center.dismissUndo()}label:{Image(systemName:"xmark")}
+                    .buttonStyle(.plain).accessibilityLabel("关闭撤销提示")
+            }.padding(.horizontal,16).padding(.vertical,10).background(pine.opacity(0.08))
+        }
     }
 }
