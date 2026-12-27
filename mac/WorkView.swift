@@ -665,7 +665,11 @@ private struct ReportDetail:View {
             HStack{
                 if center.isFollowing(current.id) {
                     if center.missing.contains(current.id) {
-                        Button("重新定位原件…"){dismiss();center.locate(current.id)}
+                        if center.ledger.files?[current.id] != nil {
+                            Button("重新定位原件…"){dismiss();center.chooseFiles(replacing:current.id)}
+                        }else{
+                            Text("原件恢复后自动重试").foregroundStyle(muted)
+                        }
                     }else{
                         let local=center.ledger.files?[current.id] != nil
                         Label(local ? "文件更新后自动复查，重启后继续":"本次打开期间自动复查",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(pine)

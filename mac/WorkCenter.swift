@@ -87,6 +87,7 @@ final class WorkCenter:ObservableObject {
     private var pendingSources=[String:WorkFile]()
     @Published private(set) var missing=Set<String>()
     private var wakeObserver:NSObjectProtocol?
+    weak var workWindow:NSWindow?
     init(model:Assistant,store:URL?=nil){
         file=store ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
             .appendingPathComponent("桐木/Workspace/records.json")
@@ -385,15 +386,6 @@ final class WorkCenter:ObservableObject {
         input.partial=false
         check(input,importing:true)
     }
-    func locate(_ key:String){
-        guard !loading,missing.contains(key) else{return}
-        let panel=NSOpenPanel()
-        panel.prompt="重新关联"
-        panel.message="选择移动后的原件。桐木会先核对项目和文档类型。"
-        panel.begin{[weak self] result in
-            if result == .OK,let url=panel.url {self?.read([url],replacing:key)}
-        }
-    }
     private func relocate(_ old:String,source:WorkFile,copy:WorkFile.Snapshot){
         guard missing.contains(old),ledger.files?[old] != nil else{return}
         if source.key==old {receive(copy,source:source,watch:false);return}
@@ -408,15 +400,17 @@ final class WorkCenter:ObservableObject {
         inputs[old]=nil;notes[old]=nil
         receive(copy,source:source,watch:false)
     }
-    func chooseFiles(){
-        guard !loading else{return}
+    func chooseFiles(replacing key:String?=nil){
+        guard !loading,let window=workWindow else{return}
+        if let key,!missing.contains(key) {return}
         let panel=NSOpenPanel()
-        panel.allowsMultipleSelection=true
-        panel.prompt="核对文件"
-        panel.message="已归档的完整项目文件会在本机记住位置，重启后继续复查。可在记录中停止。"
+        panel.allowsMultipleSelection=key==nil
+        panel.prompt=key==nil ? "核对文件":"重新关联"
+        panel.message=key==nil ? "已归档的完整项目文件会在本机记住位置，重启后继续复查。可在记录中停止。"
+            : "选择移动后的原件。桐木会先核对项目和文档类型。"
         panel.allowedContentTypes=[.pdf,.image,.plainText,.rtf]+["doc","docx","md","csv"].compactMap{UTType(filenameExtension:$0)}
-        panel.begin{[weak self] result in
-            if result == .OK {self?.read(panel.urls)}
+        panel.beginSheetModal(for:window){[weak self] result in
+            if result == .OK {self?.read(panel.urls,replacing:key)}
         }
     }
     func read(_ urls:[URL],replacing:String?=nil){

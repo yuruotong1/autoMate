@@ -187,11 +187,22 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
                     self.model.launch(skill)
                 }))
             w.contentMinSize=NSSize(width:820,height:540)
-            w.center();home=w
+            w.center();home=w;center.workWindow=w
         }
         NSApp.activate(ignoringOtherApps:true);home?.makeKeyAndOrderFront(nil)
     }
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
+        if let current=sender.orderedWindows.first(where:{w in
+            w.isVisible && (w === home || w === editor || w === writer)
+        }) {
+            (current.attachedSheet ?? current).makeKeyAndOrderFront(nil)
+        }else if model.run != nil || !model.compact {
+            expand()
+        }else{
+            openWork()
+        }
+        return false
+    }
     func resize(){
         let observing=model.observing || model.following;lastWatch=observing
         let passiveGuide=model.run != nil && !model.compact
@@ -777,7 +788,11 @@ if CommandLine.arguments.contains("--test-bridge"){
     precondition(model.miniSize==RunPanel.size && model.run?.index==1)
     model.stopRun()
     precondition(model.compact && model.run==nil)
+    let launcher=FloatPanel.make(model:model,showMenu:{})
+    precondition(!launcher.canBecomeKey)
     model.compact=false
+    precondition(launcher.canBecomeKey)
+    print("PASS compact launcher never takes the keyboard, expanded input accepts focus")
     model.editText("新输入")
     precondition(model.item==nil && model.miniSize==original)
     print("PASS compact, voice layout, fixed width, draft, steps, reset")

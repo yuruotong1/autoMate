@@ -4,7 +4,9 @@ import SwiftUI
 
 final class FloatPanel:NSPanel {
     override var canBecomeMain:Bool {false}
-    override var canBecomeKey:Bool {true}
+    private weak var assistant:Assistant?
+    // A collapsed icon must not take the keyboard after a document sheet closes.
+    override var canBecomeKey:Bool {assistant?.compact==false}
 
     var contextMenuAction:(()->Void)?
     override func sendEvent(_ event:NSEvent){
@@ -20,6 +22,7 @@ final class FloatPanel:NSPanel {
         host.frame=NSRect(origin:.zero,size:model.miniSize)
         let panel=FloatPanel(contentRect:host.frame,styleMask:[.borderless,.nonactivatingPanel],
                              backing:.buffered,defer:false)
+        panel.assistant=model
         panel.contentView=host
         panel.isOpaque=false
         panel.backgroundColor = .clear
