@@ -631,3 +631,74 @@ func recovery() throws {
     print("PASS reimport conflict, no stale links, mirror repair and fail closed on mismatched recovery data")
 }
 try recovery()
+
+func existingPlan()throws {
+    let root=URL(fileURLWithPath:CommandLine.arguments[1])
+    let file=root.appendingPathComponent("plan-review.json")
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let center=WorkCenter(model:model,store:file)
+    let skill=Skill.standardPlan
+    let body="""
+    方法开发计划书
+    一、方法名称
+    试验标签测量方法
+    二、需求与缺口
+    当前无法复测过渡区。
+    缺少各批次数据。
+    （三）适用范围
+    仅用于纸质标签。
+    4. 技术依据：草案 A 版
+    5.1 检测参数
+    过渡区宽度，单位 mm。
+    ## 判定与记录
+    记录每次测得的宽度。
+    ## 样品与环境
+    室温下放置一小时。
+    ## 验证设计
+    待补充
+    ## 证据与交付
+    提交原始记录与样品照片。
+    ## 其他
+    不要复制无关段落
+    """
+    let source=root.appendingPathComponent("方法开发计划书.md")
+    try Data(body.utf8).write(to:source)
+    center.read([source]);wait{!center.busy}
+    let first=center.inbox[0]
+    precondition(center.ledger.projects.isEmpty && center.suggestedPlanTitle(first)=="试验标签测量方法")
+    precondition(first.issues.map(\.line)==[17] && center.canDraft(first,with:skill))
+    let edited=body.replacingOccurrences(of:"草案 A 版",with:"草案 B 版")
+    try Data(edited.utf8).write(to:source,options:.atomic)
+    precondition(center.planDraft(from:first,skill:skill)==nil)
+    wait{!center.busy}
+    let current=center.inbox[0]
+    precondition(center.ledger.projects.isEmpty && current.fields["技术依据"]=="草案 B 版")
+    let draft=center.planDraft(from:current,skill:skill)!
+    let owner=center.ledger.projects[0]
+    precondition(draft.completed==8 && draft.copiedCount==8 && draft.initialFocus=="验证设计","\(draft.completed) / \(draft.copiedCount) focus=\(draft.initialFocus ?? "nil")")
+    precondition(draft.markdown.contains("当前无法复测过渡区。\n缺少各批次数据。"))
+    precondition(!draft.markdown.contains("不要复制") && draft.markdown.contains("草案 B 版"))
+    precondition(center.isFollowing(current.id) && center.ledger.files?[current.id]?.project==owner.id)
+    let restored=WorkCenter(model:model,store:file)
+    restored.tick();wait{!restored.busy}
+    precondition(restored.ledger.draft(owner.id,skill.id)?.completed==8)
+    precondition(!restored.canDraft(restored.ledger.reports.first!,with:skill))
+    restored.receiveText(edited)
+    precondition(restored.inbox.first?.project==nil && restored.suggestedPlanTitle(restored.inbox.first!)==nil)
+    let renamed=edited.replacingOccurrences(of:"试验标签测量方法",with:"另一个标签测量方法")
+    try Data(renamed.utf8).write(to:source,options:.atomic)
+    restored.tick();wait{!restored.busy}
+    precondition(restored.ledger.pendingKeys?.contains(current.id)==true && !restored.isFollowing(current.id))
+    let copy=WorkCenter(model:model,store:root.appendingPathComponent("newplan.json"))
+    for bad in ["历史样例 "+body,"项目编号：AD-18\n项目编号：AD-19\n"+body,"项目名称：待确认\n"+body,body+"\n方法名称：另一个方法","方法名称：试验标签测量方法\n适用范围：新的样品"] {
+        copy.receiveText(bad)
+        precondition(copy.suggestedPlanTitle(copy.inbox.first!)==nil)
+    }
+    copy.receiveText(body,image:true)
+    precondition(copy.suggestedPlanTitle(copy.inbox.first!)==nil && copy.ledger.projects.isEmpty)
+    copy.receiveText(body)
+    precondition(copy.planDraft(from:copy.inbox.first!,skill:skill)?.completed==8)
+    print("PASS explicit no-ID plan start, stale file rejection, duplicate method isolation, paste, reference and OCR exclusions")
+}
+try existingPlan()

@@ -10,6 +10,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     var writer:NSWindow?
     private var writingDocument:WritingDraft?
     private var writingOwner:WorkProject?
+    private var preparedDraft:WritingDraft?
     var status:NSStatusItem!
     var key:HotKey?
     let model=Assistant()
@@ -179,12 +180,17 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             w.title="桐木 · 工作台";w.isReleasedWhenClosed=false
             w.contentView=NSHostingView(rootView:WorkView(center:center,
                 library:{[weak self] in self?.edit()},practice:{[weak self] in self?.demoSkill()},
-                launch:{[weak self] id in
+                launch:{[weak self] id,source in
                     guard let self else{return}
                     let selected=id=="plan" ? Skill.standardPlan : self.model.skills.first{$0.id.uuidString==id}
                     guard let skill=selected else{return}
+                    if let source {
+                        self.writingDocument?.flush()
+                        guard let draft=self.center.planDraft(from:source,skill:skill.prepared()) else{return}
+                        self.preparedDraft=draft
+                    }
                     self.writingOwner=self.center.ledger.projects.first{$0.id==self.center.selection}
-                    defer{self.writingOwner=nil}
+                    defer{self.writingOwner=nil;self.preparedDraft=nil}
                     self.model.launch(skill)
                 }))
             w.contentMinSize=NSSize(width:820,height:540)
@@ -289,7 +295,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let w=NSWindow(contentRect:NSRect(x:0,y:0,width:950,height:660),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
         w.title="桐木 · 写作指导";w.isReleasedWhenClosed=false
         w.delegate=self
-        let document=WritingDraft(skill:skill,context:writingOwner.map{(center,$0)})
+        let document=preparedDraft ?? WritingDraft(skill:skill,context:writingOwner.map{(center,$0)})
         writingDocument=document
         if let project=writingOwner {w.title=project.name+" · "+skill.name}
         w.contentView=NSHostingView(rootView:WritingView(draft:document,external:{ [weak self] in
@@ -559,6 +565,18 @@ if let flag=CommandLine.arguments.firstIndex(of:"--test-writing"),CommandLine.ar
         do{try book.importPackage(SkillImport.load(url));exit(1)}catch SkillImport.Failure.duplicate{}
         precondition(prefs.data(forKey:"local-skills-v1")==before)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let doc=folder.appendingPathComponent("copy.docx")
+        try reopened.export(.word,to:doc)
+        let exported=try WorkInput.file(doc)
+        precondition(exported.text.contains("本地测试用方法名称"))
+        if reopened.total>1 {precondition(exported.text.contains("待补充"))}
+        precondition(!exported.text.contains(folder.path))
+        for f in task.steps.flatMap({$0.writing ?? []}) {
+            if let example=f.example,example.count>10,!reopened.markdown.contains(example) {
+                precondition(!exported.text.contains(example))
+            }
+        }
+        print("PASS Word draft export without examples or local paths")
         let invalid=folder.appendingPathComponent("test.json")
         try #"{"name":"unsafe","steps":[{"name":"test","files":["../bad.md"]}]}"#.write(to:invalid,atomically:true,encoding:.utf8)
         do{_=try SkillImport.load(invalid);exit(1)}catch SkillImport.Failure.files{}

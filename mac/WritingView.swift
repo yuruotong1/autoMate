@@ -27,16 +27,20 @@ struct WritingView:View {
         focus=nil;ui.last=nil;ui.note="";review.clear()
         draft.index=position
     }
-    private func export(){
+    private func export(_ format:DraftFormat){
         let file=NSSavePanel()
         let prefix=draft.project.map{($0.code.isEmpty ? $0.name:$0.code)+" "} ?? ""
-        file.nameFieldStringValue=(prefix+draft.skill.name).replacingOccurrences(of:"/",with:"-")+".md"
+        let name=(prefix+draft.skill.name).replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
+        file.nameFieldStringValue=String(name.prefix(64))+" 草稿."+format.rawValue
+        if let type=UTType(filenameExtension:format.rawValue) {file.allowedContentTypes=[type]}
+        file.allowsOtherFileTypes=false
         file.canCreateDirectories=true
         guard file.runModal() == .OK,let url=file.url else{return}
         do{
-            try draft.markdown.write(to:url,atomically:true,encoding:.utf8)
-            ui.note="已导出"
-        }catch{ui.note="未能导出，请重试"}
+            try draft.export(format,to:url)
+            ui.note="已导出 "+format.rawValue.uppercased()
+        }catch DraftExportFailure.original{ui.note="请选择新文件名，保留原件"}
+        catch{ui.note="未能导出，请重试"}
     }
     private func ask(){
         review.question="只检查「"+step.name+"」中的本次草稿。括号内是写作要点，并非已写内容。优先指出一个缺漏，问作者一个能补足该缺漏的具体问题。直接用两句中文回答，不要开场、复述或代写，不添加任何未经提供的事实和结论。"
@@ -57,7 +61,10 @@ struct WritingView:View {
                 NSPasteboard.general.clearContents()
                 ui.note=NSPasteboard.general.setString(draft.markdown,forType:.string) ? "已复制":"未能复制"
             }
-            Button("导出草稿",action:export).buttonStyle(.borderedProminent).tint(green)
+            Menu("导出草稿"){
+                Button("Word 文档 (.docx)"){export(.word)}
+                Button("Markdown (.md)"){export(.markdown)}
+            }.fixedSize().menuStyle(.borderlessButton).foregroundStyle(green)
         }.padding(.horizontal,24).frame(height:62)
     }
     private var chapters:some View {
@@ -113,13 +120,22 @@ struct WritingView:View {
     private var paper:some View {
         VStack(alignment:.leading,spacing:14){
             chapters
-            ScrollView {
+            ScrollViewReader{reader in
+              ScrollView {
                 VStack(alignment:.leading,spacing:19){
+                    if draft.copiedCount>0 {
+                        Label("已从原文带入 "+String(draft.copiedCount)+" 项，编辑只改项目草稿",systemImage:"doc.on.doc")
+                            .font(.callout).foregroundStyle(green)
+                    }
                     Text(verbatim:step.desc).foregroundStyle(.secondary).lineSpacing(3)
                         .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
-                    ForEach(fields,id:\.label){field in fieldEditor(step,field)}
+                    ForEach(fields,id:\.label){field in fieldEditor(step,field).id(field.label)}
                 }.padding(.trailing,8)
-            }.id(step.id)
+              }.id(step.id)
+               .onChange(of:focus){_,label in
+                    if let label {reader.scrollTo(label,anchor:.center)}
+               }
+            }
             HStack(spacing:12){
                 Text("已写 \(draft.completed) / \(draft.total) 项").font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary).help("只统计初步填入的内容，不代表通过审核")
@@ -217,6 +233,12 @@ struct WritingView:View {
             Divider()
             HStack(spacing:0){paper;Divider();coach}
         }.tint(green).background(Color(nsColor:.textBackgroundColor))
+         .onAppear{
+            if let field=draft.initialFocus {
+                ui.last=field
+                DispatchQueue.main.async{focus=field}
+            }
+         }
          .task(id:step.id){
             let current=step
             ui.links=[]

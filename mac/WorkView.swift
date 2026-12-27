@@ -21,7 +21,8 @@ struct WorkView:View {
     @ObservedObject var center:WorkCenter
     var library:()->Void
     var practice:()->Void
-    var launch:(String)->Void
+    var launch:(String,WorkReport?)->Void
+    @ViewState private var copyAfterDismiss:WorkReport?
     @ViewState private var sheet:Page?
     @ViewState private var section=0
     @ViewState private var query=""
@@ -128,13 +129,19 @@ struct WorkView:View {
         let stale = !center.ledger.current(report.id)
         let issues=note==nil ? report.issues.count:0
         let pending=center.inbox.contains{$0.id==raw.id}
+        let hasDraft=report.project.map{project in
+            center.writing.contains{skill in
+                let scene=skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString
+                return scene==report.sceneID && center.ledger.draft(project,skill.id) != nil
+            }
+        } ?? false
         let group=center.ledger.projects.first{$0.id==report.project}?.name
         return Button{sheet = .review(raw)}label:{
             HStack(spacing:13){
                 Image(systemName:report.reference ? "book":"doc.text").font(.title3).foregroundStyle(pine)
                     .frame(width:36,height:41).background(pine.opacity(0.065),in:RoundedRectangle(cornerRadius:8))
                 VStack(alignment:.leading,spacing:5) {
-                    Text(report.title).font(.system(size:14,weight:.medium)).lineLimit(1).truncationMode(.middle)
+                    Text((hasDraft ? "原文 · ":"")+report.title).font(.system(size:14,weight:.medium)).lineLimit(1).truncationMode(.middle)
                     Text(note != nil ? "笔记 · 查看原文":(report.reference ? "仅供参考":pending ? "待归类":group ?? "未归类")+"  ·  "+report.scene)
                         .foregroundStyle(muted).font(.caption).lineLimit(1)
                     if stale {
@@ -193,17 +200,22 @@ struct WorkView:View {
     }
     private func documentRow(_ skill:Skill,project:WorkProject)->some View {
         let saved=center.ledger.draft(project.id,skill.id)
-        let label=saved.map{"已写 "+String($0.completed)+" / "+String($0.total)+" 项"} ?? "按项目要求检查，自动保存草稿"
+        let candidates=reports.filter{$0.project==project.id && center.canDraft($0,with:skill)}
+        let source=candidates.count==1 ? candidates.first:nil
+        let label:String
+        if let saved {label="项目草稿已写 "+String(saved.completed)+" / "+String(saved.total)+" 项 · 原文未改动"}
+        else if let source {label="从「"+source.title+"」建立草稿，保留原件"}
+        else {label=candidates.isEmpty ? "按项目要求检查，自动保存草稿":"点开一份核对记录，可从那份原文开始写"}
         return HStack(spacing:14){
             Image(systemName:"square.and.pencil").font(.title2).foregroundStyle(pine)
             VStack(alignment:.leading,spacing:5){
                 Text(skill.name).font(.headline).lineLimit(1)
-                Text(label).font(.callout).foregroundStyle(muted)
+                Text(label).font(.callout).foregroundStyle(muted).lineLimit(2).truncationMode(.middle).help(label)
             }
             Spacer()
-            Button(saved==nil ? "开始写作":"继续写作"){
-                launch(skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString)
-            }.controlSize(.large)
+            Button(source != nil ? "接着原文写":saved==nil ? "开始写作":"继续写作"){
+                launch(skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString,source)
+            }.controlSize(.large).fixedSize()
         }.padding(17).background(pine.opacity(0.065),in:RoundedRectangle(cornerRadius:12))
     }
     private func submitTask(){
@@ -248,7 +260,17 @@ struct WorkView:View {
                 Text(query.isEmpty ? "拖入 Word、PDF、文本或截图开始核对。":"没有匹配的核对记录。")
                     .foregroundStyle(muted).padding(.top,6)
             }
-            ForEach(reports.prefix(1)){r in reportRow(r);Divider()}
+            ForEach(reports.prefix(1)){r in
+                reportRow(r)
+                if let name=center.suggestedPlanTitle(r) {
+                    HStack{
+                        Text("用「"+name+"」作为项目名称").lineLimit(2).truncationMode(.middle)
+                        Spacer()
+                        Button("建项目并续写"){launch(r.sceneID,r)}.fixedSize()
+                    }.padding(12).background(pine.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
+                }
+                Divider()
+            }
             if let selected,query.isEmpty {
                 ForEach(center.writing){skill in
                     let scene=skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString
@@ -256,7 +278,7 @@ struct WorkView:View {
                         documentRow(skill,project:selected)
                     }else{
                         Button{
-                            launch(scene)
+                            launch(scene,nil)
                         }label:{Label("撰写"+skill.name,systemImage:"square.and.pencil")}
                         .buttonStyle(.plain).foregroundStyle(pine).padding(.vertical,6)
                     }
@@ -272,7 +294,7 @@ struct WorkView:View {
                             Spacer()
                             Text("\(s.checks.count) 项要求").foregroundStyle(muted)
                             let writing=s.id=="plan" || center.writing.contains{$0.id.uuidString==s.id}
-                            Button(writing ? "开始写作":"开始指导"){launch(s.id)}
+                            Button(writing ? "开始写作":"开始指导"){launch(s.id,nil)}
                         }.frame(minHeight:32)
                     }
                 }.padding(.top,10).foregroundStyle(muted)
@@ -361,11 +383,16 @@ struct WorkView:View {
             try? await Task.sleep(nanoseconds:5_000_000_000)
             if !Task.isCancelled {response=""}
         }
-        .sheet(item:$sheet){page in
+        .sheet(item:$sheet,onDismiss:{
+            if let source=copyAfterDismiss {
+                copyAfterDismiss=nil
+                launch(source.sceneID,source)
+            }
+        }){page in
             switch page{
             case .project(let p):ProjectForm(center:center,draft:p)
             case .task(let t):TaskForm(center:center,task:t)
-            case .review(let r):ReportDetail(center:center,original:r)
+            case .review(let r):ReportDetail(center:center,original:r,onDraft:{copyAfterDismiss=$0})
             }
         }
     }
@@ -555,6 +582,8 @@ private struct TaskForm:View {
 private struct ReportDetail:View {
     @ObservedObject var center:WorkCenter
     let original:WorkReport
+    let onDraft:(WorkReport)->Void
+    @ViewState private var contextLine:Int?
     @ViewState private var project:UUID?
     @ViewState private var scene=""
     @ViewState private var editing=false
@@ -570,6 +599,12 @@ private struct ReportDetail:View {
             Text("暂时读不到原件。恢复后会自动复查，关联提醒已暂停。").foregroundStyle(amber)
         }else if report.reference {
             Label("参考资料，仅查看检查结果，不写入项目。",systemImage:"book").foregroundStyle(muted)
+        }else if !correcting,let title=center.suggestedPlanTitle(report) {
+            HStack{
+                Text("用「"+title+"」作为项目名称").lineLimit(2).truncationMode(.middle)
+                Spacer()
+                Button("选已有项目"){correcting=true}
+            }
         }else if ready && !correcting && !center.inbox.contains(where:{$0.id==report.id}) {
             HStack{
                 Text(report.project.map(center.projectName) ?? "未归类").fontWeight(.medium)
@@ -602,8 +637,11 @@ private struct ReportDetail:View {
         let current=report
         VStack(alignment:.leading,spacing:12){
             HStack{
-                Text(current.title).font(.title2.bold()).lineLimit(1).truncationMode(.middle)
+                Text(current.title).font(.title2.bold()).lineLimit(1).truncationMode(.middle).help(current.title)
                 Spacer()
+                if !correcting && center.writing.contains(where:{center.canDraft(current,with:$0)}){
+                    Button(current.project==nil ? "建项目并续写":"接着原文写"){onDraft(current);dismiss()}.help("带入这份材料中可用的内容，另存为项目草稿")
+                }
                 Button("完成"){dismiss()}.keyboardShortcut(.defaultAction)
             }
             if let note=center.noteSummary(current) {
@@ -618,7 +656,7 @@ private struct ReportDetail:View {
                     }
                 }
             }else{
-                Text((center.ledger.current(current.id) ? "":"上次结果 · ")+current.scene+"   ·   "+current.summary).foregroundStyle(pine)
+                Text((center.ledger.current(current.id) ? "原文 · ":"上次结果 · ")+current.scene+"   ·   "+current.summary).foregroundStyle(pine)
                 assignment
                 Divider()
                 ScrollView{
@@ -649,7 +687,15 @@ private struct ReportDetail:View {
                             VStack(alignment:.leading,spacing:7) {
                                 Label(issue.field+" · "+issue.message,systemImage:"exclamationmark.circle.fill")
                                     .foregroundStyle(amber).fontWeight(.medium)
-                                Text(issue.evidence).textSelection(.enabled)
+                                if let row=issue.line,let body=center.sampleText(current.id),center.ledger.current(current.id) {
+                                    Button{
+                                        contextLine=contextLine==row ? nil:row
+                                    }label:{
+                                        Label(contextLine==row ? "收起上下文":"查看第 "+String(row)+" 行",systemImage:contextLine==row ? "chevron.down":"chevron.right")
+                                    }.buttonStyle(.plain).foregroundStyle(pine)
+                                    if contextLine==row {SourceLines(source:body,line:row)}
+                                    else {Text(issue.evidence).textSelection(.enabled)}
+                                }else{Text(issue.evidence).textSelection(.enabled)}
                                 if !issue.advice.isEmpty{Text(issue.advice).foregroundStyle(muted).textSelection(.enabled)}
                                 Text("依据  "+issue.source).font(.caption).foregroundStyle(pine).textSelection(.enabled)
                             }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
@@ -675,7 +721,8 @@ private struct ReportDetail:View {
                         }
                     }else{
                         let local=center.ledger.files?[current.id] != nil
-                        Label(local ? "文件更新后自动复查，重启后继续":"本次打开期间自动复查",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(pine)
+                        Button("在访达中显示"){center.revealSource(current.id)}
+                        Label(local ? "重启后继续复查":"本次打开期间自动复查",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(pine)
                     }
                     Button("停止复查"){center.stopFollowing(current.id)}
                 }
@@ -684,6 +731,7 @@ private struct ReportDetail:View {
             }.font(.caption)
         }.padding(24).frame(width:660,height:520)
         .onAppear{project=current.project;scene=current.sceneID}
+        .onChange(of:current.date){_,_ in contextLine=nil}
         .sheet(isPresented:$adding,onDismiss:{project=center.selection}){
             ProjectForm(center:center,draft:WorkProject(name:"",code:""))
         }
@@ -826,6 +874,25 @@ private struct WorkNotice:View {
                 Button{center.dismissUndo()}label:{Image(systemName:"xmark")}
                     .buttonStyle(.plain).accessibilityLabel("关闭撤销提示")
             }.padding(.horizontal,16).padding(.vertical,10).background(pine.opacity(0.08))
+        }
+    }
+}
+
+private struct SourceLines:View {
+    let source:String
+    let line:Int
+    var rows:[String] {source.components(separatedBy:"\n")}
+    var body:some View {
+        let lines=rows
+        return VStack(alignment:.leading,spacing:2){
+            ForEach(lines.indices.filter{abs($0+1-line)<=2},id:\.self){i in
+                HStack(alignment:.firstTextBaseline,spacing:10){
+                    Text(String(i+1)).font(.caption.monospacedDigit()).foregroundStyle(muted).frame(width:38,alignment:.trailing)
+                    Text(verbatim:lines[i].replacingOccurrences(of:"\t",with:"  ·  ")).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+                }.padding(.vertical,5).padding(.trailing,8)
+                 .background(i+1==line ? amber.opacity(0.13):Color.clear,in:RoundedRectangle(cornerRadius:5))
+            }
         }
     }
 }

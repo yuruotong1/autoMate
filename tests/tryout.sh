@@ -17,19 +17,37 @@ cat > "$demo/TM-12 会议纪要.txt" <<'NOTE'
 负责人：小周
 截止日期：2027-02-02 17:00
 NOTE
-cat > "$demo/TM-12 方法开发计划书.txt" <<'NOTE'
-项目编号：TM-12
-项目名称：标签试验
-方法名称：标签边缘清晰度测量
-需求与缺口：拟增加对打印标签边缘模糊的量化评价
-适用范围：仅限本次试验的纸质标签和打印机
-技术依据：内部试验草案 A 版
-检测参数：边缘过渡距离，单位 mm
-判定与记录：拟按草案限值比较，保留采集图像和测量表
-样品与环境：同批纸质标签，记录室内温度和湿度
-验证设计：多次重复测量并比较人员间差异
-证据与交付：拟提交原始图像、测量表和方法说明
-NOTE
+# A genuine OOXML form with a four-cell metadata row and a numbered outline.
+python3 - "$demo/TM-12 方法开发计划书.docx" <<'PYTHON'
+from xml.sax.saxutils import escape
+import zipfile,sys
+def paragraph(text,heading=False,size=22,shade="263536",align="left"):
+    props='<w:b/>' if heading else ''
+    after=95 if heading else 145
+    return f'<w:p><w:pPr><w:spacing w:before="40" w:after="{after}"/><w:jc w:val="{align}"/></w:pPr><w:r><w:rPr><w:rFonts w:eastAsia="PingFang SC"/>{props}<w:color w:val="{shade}"/><w:sz w:val="{size}"/></w:rPr><w:t>{escape(text)}</w:t></w:r></w:p>'
+doc=paragraph('方法开发计划书',True,36,'096B58','center')
+doc+='<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/></w:tblPr><w:tblGrid>'+4*'<w:gridCol w:w="2400"/>'+'</w:tblGrid><w:tr>'
+for i,value in enumerate(['项目编号','TM-12','项目名称','标签试验']):
+    color="E2F2ED" if i%2==0 else "F4F7F6"
+    doc+=f'<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:shd w:fill="{color}"/></w:tcPr>'+paragraph(value,i%2==0,21,"094F44","center")+'</w:tc>'
+doc+='</w:tr></w:tbl>'
+for heading,body in [
+  ('一、方法名称','标签边缘清晰度测量'),
+  ('二、需求与缺口','拟增加对打印标签边缘模糊的量化评价。'),
+  ('三、适用范围','仅限本次试验的纸质标签和打印机。'),
+  ('四、技术依据','内部试验草案 A 版'),
+  ('五、检测参数','边缘过渡距离，单位 mm。'),
+  ('六、判定与记录','拟按草案限值比较，保留采集图像和测量表。'),
+  ('七、样品与环境','同批纸质标签，记录室内温度和湿度。'),
+  ('八、验证设计','待补充'),
+  ('九、证据与交付','拟提交原始图像、测量表和方法说明。')]:
+    doc+=paragraph(heading,True,23,'096B58')+paragraph(body,False,22,'A0471F' if body=='待补充' else '263536')
+doc+='<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1160" w:left="1150" w:bottom="1160" w:right="1150"/></w:sectPr>'
+with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:
+    z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+doc+'</w:body></w:document>')
+PYTHON
 cat > "$demo/TM-12 测试记录.txt" <<'NOTE'
 项目编号：TM-12
 项目名称：标签试验
@@ -77,7 +95,7 @@ cat > "$demo/先看这里.md" <<'NOTE'
 
 ## 试试写材料
 
-拖入「TM-12 方法开发计划书.txt」，点「开始写作」。方法名称和技术依据已经带入草稿。修改方法名称，看右侧能否指出与原件的差异。
+拖入「TM-12 方法开发计划书.docx」。点开核对记录，找到「验证设计」，查看上下文。点「接着原文写」，另外八项会带入草稿，光标落在要补的那一项。写下拟如何重复测量，再返回工作台。点「继续写作」检查已保存的内容，再从「导出草稿」另存为 Word。新文件按章节排版，原始 Word 文件不会改变。
 
 ## 试用说明
 

@@ -436,6 +436,87 @@ final class WorkCenter:ObservableObject {
         let keys=ledger.reports.filter{$0.project==project}.map(\.id)
         for key in keys {if let input=inputs[key]{check(input,watch:true)}}
     }
+    // A report can be open while its source changes in another app.
+    // Revalidate the exact file the user saw before using its contents.
+    private func verifiedSource(_ key:String)->WorkFile? {
+        guard let source=sources[key],reading[key]==nil,
+              source.unchanged(since:stamp[key]),!missing.contains(key) else{
+            message="原件已变化或暂时不可用，正在重新核对。请稍后再试。"
+            tick()
+            return nil
+        }
+        return source
+    }
+    func revealSource(_ key:String){
+        guard let source=verifiedSource(key) else{return}
+        NSWorkspace.shared.activateFileViewerSelecting([source.url])
+    }
+    func suggestedPlanTitle(_ report:WorkReport)->String? {
+        guard report.project==nil,!report.reference,!report.partial,
+              ledger.bindings[report.id]==nil,ledger.pendingKeys?.contains(report.id) != true,
+              let title=report.fields["方法名称"],(3...80).contains(title.count),
+              !title.contains(where:{$0.isNewline}),!WorkReview.isMissing(title),
+              let input=inputs[report.id],!input.partial,!input.historical,
+              inbox.contains(where:{$0.id==report.id && $0.date==report.date}),
+              !ledger.projects.contains(where:{WorkReview.clean($0.name)==WorkReview.clean(title)}),
+              writing.contains(where:{isPlan(report,with:$0)}) else{return nil}
+        let data=WorkReview.entries(input.lines,scenes:scenes)
+        guard data["项目编号"]==nil,data["项目号"]==nil,data["项目名称"]==nil,
+              WorkReview.planLabels.intersection(data.keys).count>=3 else{return nil}
+        return title
+    }
+    private func isPlan(_ report:WorkReport,with skill:Skill)->Bool {
+        let scene=skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString
+        guard report.sceneID==scene,skill.isWriting else{return false}
+        // Never transfer approvals or results from a different kind of template.
+        let labels=skill.steps.flatMap{$0.writing ?? []}.map{WorkReview.clean($0.label)}
+        return labels.count==WorkReview.planLabels.count && Set(labels)==WorkReview.planLabels
+    }
+    func canDraft(_ report:WorkReport,with skill:Skill)->Bool {
+        guard isPlan(report,with:skill),!report.partial,!report.reference,
+              ledger.current(report.id),let input=inputs[report.id],!input.historical,!input.partial,
+              !missing.contains(report.id) else{return false}
+        guard let project=report.project else{return suggestedPlanTitle(report) != nil}
+        return report.canRecord && ledger.draft(project,skill.id)==nil &&
+            !inbox.contains(where:{$0.id==report.id}) &&
+            ledger.reports.contains(where:{$0.id==report.id && $0.project==project && $0.sceneID==report.sceneID}) &&
+            report.checked>=2 && report.issues.filter{$0.kind == .absent}.count<report.checked-1
+    }
+    func planDraft(from report:WorkReport,skill:Skill)->WritingDraft? {
+        guard canDraft(report,with:skill),let input=inputs[report.id],
+              (inbox.first(where:{$0.id==report.id}) ?? ledger.reports.first(where:{$0.id==report.id}))?.date==report.date else{
+            message="记录或草稿已更新，请重新打开。";return nil
+        }
+        if sources[report.id] != nil && verifiedSource(report.id)==nil {return nil}
+        var next=ledger
+        let owner:WorkProject
+        if let title=suggestedPlanTitle(report) {
+            owner=WorkProject(name:title,code:"",suggestedMethod:title)
+            do {try next.setProject(owner)}catch{message=error.localizedDescription;return nil}
+            next.assign(input.key,to:WorkBinding(project:owner.id,scene:report.sceneID))
+        }else if let known=ledger.projects.first(where:{$0.id==report.project}) {owner=known}
+        else {message="请核对项目归属。";return nil}
+        let checked=WorkReview.inspect(input,scenes:scenes,projects:next.projects,binding:next.bindings[input.key])
+        guard checked.project==owner.id,checked.sceneID==report.sceneID,checked.canRecord else{
+            message="项目或场景有变化，请重新核对原件。";return nil
+        }
+        if report.project==nil {
+            guard next.record(checked) else{return nil}
+            if let file=sources[input.key] {
+                if next.files==nil {next.files=[:]}
+                next.files?[input.key]=ProjectFile(project:owner.id,path:file.url.path,parent:file.parent)
+            }
+            guard change({$0=next}) else{return nil}
+            inbox.removeAll{$0.id==input.key}
+        }
+        let draft=WritingDraft(skill:skill,context:(self,owner))
+        let data=WorkReview.entries(input.lines,scenes:scenes,extra:owner.rules)
+        guard draft.usePlan(data,report:ledger.compared(checked)) else{
+            message="没有能直接带入的内容，请先核对原文。";return nil
+        }
+        selection=owner.id
+        return draft
+    }
     func sampleText(_ key:String)->String? {inputs[key]?.text}
     func hasInput(_ key:String)->Bool {inputs[key] != nil}
     func isFollowing(_ key:String)->Bool {sources[key] != nil}

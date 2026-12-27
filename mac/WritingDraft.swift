@@ -26,6 +26,8 @@ final class WritingDraft:ObservableObject {
     private weak var center:WorkCenter?
     let project:WorkProject?
     @Published private(set) var saveStatus="本机自动保存"
+    private(set) var initialFocus:String?
+    private(set) var copiedCount=0
     private var pending:DispatchWorkItem?
     private var updates:AnyCancellable?
     @Published private var answers:[String:String]
@@ -81,6 +83,41 @@ final class WritingDraft:ObservableObject {
                 filledFrom[key]=source.title+" · 第 "+String(line)+" 行"
             }
         }
+    }
+    // Only an explicit “接着原文写” starts a copy from this particular
+    // document. Do not merge narrative answers from several documents.
+    func usePlan(_ data:[String:[WorkReview.Entry]],report:WorkReport)->Bool {
+        guard let project,report.project==project.id,report.canRecord,!report.partial,
+              let center,center.ledger.draft(project.id,skill.id)==nil else{return false}
+        let disputed=Set(report.issues.map{WorkReview.clean($0.field)})
+        var values=[String:String](),origins=[String:String]()
+        for step in skill.steps {
+            for field in step.writing ?? [] {
+                let name=WorkReview.clean(field.label)
+                guard WorkReview.planLabels.contains(name),!disputed.contains(name),
+                      let entries=data[name],entries.count==1,let item=entries.first,
+                      !WorkReview.isMissing(item.value),item.value.count<=8000 else{continue}
+                let key=step.id.uuidString+"."+field.label
+                values[key]=item.value
+                origins[key]=report.title+" · 第 "+String(item.line)+" 行"
+            }
+        }
+        guard !values.isEmpty else{return false}
+        answers=values;filledFrom=origins;copiedCount=values.count
+        // Missing material comes before suggestions on existing prose.
+        var suggestion:(Int,String)?
+        for (i,step) in skill.steps.enumerated(){
+            if let field=step.writing?.first(where:{text(step,$0).isEmpty}) {
+                suggestion=(i,field.label)
+                break
+            }
+            if suggestion==nil,let field=step.writing?.first(where:{advice(step,$0) != nil}) {
+                suggestion=(i,field.label)
+            }
+        }
+        if let (chapter,field)=suggestion {initialFocus=field;index=chapter}
+        flush()
+        return true
     }
     func origin(_ step:Step,_ field:WritingField)->String? {filledFrom[step.id.uuidString+"."+field.label]}
     func text(_ step:Step,_ field:WritingField)->String {
@@ -145,6 +182,9 @@ final class WritingDraft:ObservableObject {
             return "请写明拟如何验证和判定，已有结果请注明记录编号。"
         }
         if requirement(field) != nil {return nil}
+        // Versioned references can be concise.
+        if field.label=="技术依据",words.count>=3,
+           value.range(of:#"(?:[A-Za-z0-9一二三四五六七八九十]+\s*版$|[A-Za-z]+[ /-]*[0-9]+)"#,options:.regularExpression) != nil {return nil}
         if words.count < (field.label=="方法名称" ? 3:5) {return "请再写具体些。"+prompt}
         return nil
     }
@@ -162,14 +202,24 @@ final class WritingDraft:ObservableObject {
         }.joined(separator:"\n")
         return Skill(name:skill.name,steps:[Step(name:chapter.name,desc:contents)])
     }
-    var markdown:String {
+    var documentTitle:String {
         var title=skill.name
         if let first=skill.steps.first,let field=first.writing?.first,field.label=="方法名称",
            advice(first,field)==nil {
             let method=text(first,field).trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:"《》")))
             if method.count<=100,!method.contains(where:{$0.isNewline}) {title="《"+method+"》方法开发计划书"}
         }
-        var blocks=["# "+title]
+        return title
+    }
+    func isOriginal(_ url:URL)->Bool {
+        guard let center else{return false}
+        let path=url.standardizedFileURL.resolvingSymlinksInPath().path
+        return (center.ledger.files ?? [:]).values.contains{link in
+            URL(fileURLWithPath:link.path).standardizedFileURL.resolvingSymlinksInPath().path.caseInsensitiveCompare(path) == .orderedSame
+        }
+    }
+    var markdown:String {
+        var blocks=["# "+documentTitle]
         if let project {
             blocks.append("项目名称："+project.name)
             if !project.code.isEmpty {blocks.append("项目编号："+project.code)}

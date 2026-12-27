@@ -14,7 +14,7 @@ struct WorkIntake {
               ledger.bindings[input.key]==nil,ledger.pendingKeys?.contains(input.key) != true,
               !ledger.reports.contains(where:{$0.id==input.key}),
               let scene=scenes.first(where:{$0.id==review.sceneID}) else{return nil}
-        var data=WorkReview.entries(input.lines)
+        var data=WorkReview.entries(input.lines,scenes:scenes,extra:ledger.projects.flatMap(\.rules))
         _=WorkMinutes(input.lines,data:&data)
         guard Set(scene.checks.map{WorkReview.clean($0.label)}).intersection(data.keys).count>=2 else{return nil}
         let ids=(data["项目编号"] ?? [])+(data["项目号"] ?? [])

@@ -30,6 +30,9 @@ struct WorkProject: Codable, Identifiable, Equatable {
     var code: String
     var rules: [WorkCheck] = []
     var aliases: [String] = []
+    // A method is not a project identifier. The initial title alone must
+    // not silently attach another customer's document to this project.
+    var suggestedMethod:String?
 }
 
 struct WorkInput {
@@ -93,7 +96,7 @@ enum WorkReview {
     // Project identifiers retain separators, including underscores.
     static func codeKey(_ value:String)->String {valueKey(value).lowercased()}
     static func isMissing(_ value:String)->Bool {
-        let v=clean(value)
+        let v=clean(value).trimmingCharacters(in:CharacterSet(charactersIn:"【】[]（）()。！!….,，：:"))
         return !v.contains(where:{$0.isLetter || $0.isNumber}) ||
             ["无","空","待填","待填写","待补充","待确认","未填写","未填","暂无","未提供","待定","todo","tbd","n/a"].contains(v)
     }
@@ -101,27 +104,6 @@ enum WorkReview {
         let line: Int
         let value: String
     }
-    // Accept labelled paragraphs, Markdown tables and tab-separated Word rows.
-    static func entries(_ lines: [String]) -> [String:[Entry]] {
-        var result = [String:[Entry]]()
-        for (i,raw) in lines.enumerated() {
-            let row = raw.trimmingCharacters(in:.whitespaces.subtracting(CharacterSet(charactersIn:"\t")))
-            let pair: [String]
-            if row.hasPrefix("|") {
-                pair = row.dropFirst().components(separatedBy:"|")
-            } else {
-                guard let sep = row.firstIndex(where:{":：\t".contains($0)}) else { continue }
-                pair = [String(row[..<sep]),String(row[row.index(after:sep)...])]
-            }
-            guard pair.count >= 2 else { continue }
-            let label = clean(pair[0]).trimmingCharacters(in:CharacterSet(charactersIn:"-•>"))
-            guard !label.isEmpty, label.count <= 80 else { continue }
-            result[label,default:[]].append(Entry(line:i+1,value:pair[1]
-                .trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:"*")))))
-        }
-        return result
-    }
-
     // Do not turn A-12 into A-123, including when only the filename is visible.
     static func containsID(_ text:String, _ id:String) -> Bool {
         let target = id.precomposedStringWithCompatibilityMapping.lowercased()
@@ -133,7 +115,8 @@ enum WorkReview {
     static func inspect(_ input:WorkInput, scenes:[WorkScene], projects:[WorkProject],
                         binding:WorkBinding? = nil, now:Date = Date()) -> WorkReport {
         let rows = input.lines
-        var data = entries(rows)
+        var data = entries(rows,scenes:scenes,extra:projects.flatMap(\.rules),
+                           sections:!input.partial || input.key.hasPrefix("paste:"))
         let minutes=WorkMinutes(rows,data:&data)
         let heading = ([input.title] + rows.prefix(4).filter{ !$0.contains("：") && !$0.contains(":") }).joined(separator:" ")
         let head = clean(heading)
@@ -147,7 +130,8 @@ enum WorkReview {
             return (!code.isEmpty && (codes.contains(code) || containsID(heading,p.code))) ||
                 ([p.name]+p.aliases).contains { name in
                     let key=clean(name)
-                    return key.count>=2 && (labels.contains(key) || containsID(heading,name))
+                    let explicitOnly=p.suggestedMethod==name && p.name==name
+                    return key.count>=2 && (labels.contains(key) || (!explicitOnly && containsID(heading,name)))
                 }
         }
         var project: WorkProject?
@@ -158,7 +142,10 @@ enum WorkReview {
         } else if let candidate=present.first ?? learned {
             let sameCode = codes.isEmpty || codes.contains(codeKey(candidate.code))
             let sameName = labels.isEmpty || ([candidate.name]+candidate.aliases).contains{labels.contains(clean($0))}
-            if !sameCode || !sameName || (learned != nil && learned?.id != candidate.id) {
+            let pinned=learned?.suggestedMethod
+            let changedMethod=pinned != nil && pinned==candidate.name && candidate.code.isEmpty &&
+                (data["方法名称"]?.count != 1 || data["方法名称"]?.first?.value != pinned)
+            if changedMethod || !sameCode || !sameName || (learned != nil && learned?.id != candidate.id) {
                 reason="文档信息与项目不符，请重新归类"
             } else {
                 project=candidate

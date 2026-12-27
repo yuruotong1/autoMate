@@ -34,6 +34,10 @@ struct WorkFile {
         var input:WorkInput
         let stamp:Stamp
     }
+    func unchanged(since stamp:Stamp?)->Bool {
+        guard let stamp,Self.directoryID(url)==parent,let current=try? Stamp(url) else{return false}
+        return current==stamp
+    }
     func read(after previous:Stamp?=nil)throws->Snapshot? {
         guard url.isFileURL,Self.directoryID(url)==parent else{throw WorkInput.ReadFailure.invalid}
         let before=try Stamp(url)
