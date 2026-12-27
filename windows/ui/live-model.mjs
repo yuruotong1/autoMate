@@ -6,8 +6,9 @@ export function sensitive(text){
 
 function predict(model,lines,index,scene){
   const line=lines[index]
+  if(new RegExp(model.skip).test(line.trim()))return
   const text=line.normalize('NFKC').replace(/[^\u3400-\u9fff0-9]/g,'')
-  if(text.length>180 || /如何|教程|示例|模板|举例|是否|请勿|不要|比如|例如/.test(text))return
+  if(text.length>180)return
   const seen=new Set(),scores=model.classes.map(()=>0)
   for(let i=0;i<text.length;i++)for(let size=2;size<=3&&i+size<=text.length;size++){
     const token=text.slice(i,i+size),weights=model.weights[token]

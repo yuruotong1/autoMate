@@ -34,3 +34,10 @@ test('visible fields take priority over prose, no inference about offscreen fiel
   assert.equal(advice(model,'测试记录\n实际结果：通过').field,'实际结果')
   assert.equal(advice(model,'测试记录\n实际结果：读数 8.2'),undefined)
 })
+
+test('shared Chinese page regression cases',()=>{
+  const cases=JSON.parse(readFileSync(new URL('../../tests/live-cases.json',import.meta.url)))
+  for(const [expected,pages] of Object.entries(cases)){
+    for(const page of pages)assert.equal(advice(model,page)?.scene||'none',expected,page)
+  }
+})

@@ -103,6 +103,16 @@ func verifyScreen() throws {
     precondition(evaluate("回归验证结果正常\n实测偏差 0.2 mm").issues.isEmpty)
     precondition(evaluate("请小周尽快提交复核材料\n截止日期：2027-01-02").issues.isEmpty)
     precondition(evaluate("回归验证结果正常",scene:"plan").issues.isEmpty)
+    let cases=try JSONDecoder().decode([String:[String]].self,
+        from:Data(contentsOf:URL(fileURLWithPath:"tests/live-cases.json")))
+    let labelsByScene=["test":"实际结果","meeting":"截止日期","plan":"验证设计","none":""]
+    for (scene,pages) in cases {
+        for pageText in pages {
+            let actual=evaluate(pageText).issues.first?.field ?? ""
+            precondition(actual==labelsByScene[scene],"Unexpected suggestion for "+pageText+" / "+actual)
+        }
+    }
+    print("PASS shared Chinese page regression cases")
     precondition(PageAdvice.sensitive("P a s s w o r d") && PageAdvice.sensitive("验 证 码"))
     var selectedPage:WorkWindow?=page
     let browser=WorkFollow(center:center,access:{true},front:{fatalError()},browser:{selectedPage})

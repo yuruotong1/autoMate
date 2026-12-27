@@ -7,6 +7,7 @@ struct PageAdvice:Decodable {
         let scene:String,field:String,hint:String,require:String,exclude:String,nearby:String
     }
     let classes:[Label],weights:[String:[Double]]
+    let skip:String
     let threshold:Double,margin:Double
     static let local:PageAdvice? = {
         guard let url=Bundle.main.url(forResource:"live-model",withExtension:"json"),
@@ -22,7 +23,7 @@ struct PageAdvice:Decodable {
             of:"[^一-鿿㐀-䶿0-9]",with:"",options:.regularExpression)
         let chars=Array(text)
         guard (3...180).contains(chars.count),
-              text.range(of:"如何|教程|示例|模板|举例|是否|请勿|不要|比如|例如",options:.regularExpression)==nil else{return nil}
+              line.trimmingCharacters(in:.whitespacesAndNewlines).range(of:skip,options:.regularExpression)==nil else{return nil}
         var seen=Set<String>(),scores=Array(repeating:0.0,count:classes.count)
         for i in chars.indices {
             for size in 2...3 where i+size<=chars.count {
