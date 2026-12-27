@@ -2,6 +2,8 @@ import {readFileSync,writeFileSync,mkdirSync,copyFileSync,cpSync,rmSync} from 'n
 import {createCanvas,loadImage} from '@napi-rs/canvas'
 import {fileURLToPath} from 'node:url'
 
+import {execFileSync} from 'node:child_process'
+
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const config=JSON.parse(readFileSync('package.json'))
 const version=process.env.AUTOMATE_VERSION || config.version
@@ -13,6 +15,7 @@ if(!/^\d+\.\d+\.\d+$/.test(version) || !Number.isSafeInteger(build) || build<1 |
   throw Error('Invalid desktop build configuration')
 rmSync('generated',{recursive:true,force:true})
 mkdirSync('generated')
+execFileSync(process.execPath,['../assist/live/train.mjs','generated/live-model.json'])
 writeFileSync('generated/build.json',JSON.stringify({version,build,key,repo}))
 copyFileSync('../studio-model.mjs','generated/scenes.mjs')
 const canvas=createCanvas(256,256)

@@ -71,7 +71,11 @@ struct WorkWindow:Equatable {
     var key:String { "window:"+WorkInput.fingerprint("\(app)|\(pid)|\(id)|\(title)") }
     static let apps=["com.microsoft.Word","com.apple.TextEdit","com.apple.iWork.Pages","com.apple.Pages",
                      "com.apple.Preview","notion.id","com.kingsoft.wpsoffice.mac"]
-    static func current()->WorkWindow? {
+    static let browsers=["com.apple.Safari","com.google.Chrome","com.microsoft.edgemac","org.mozilla.firefox",
+                         "com.brave.Browser","company.thebrowser.Browser"]
+    static func current()->WorkWindow? {current(in:apps)}
+    static func browser()->WorkWindow? {current(in:browsers)}
+    private static func current(in apps:[String])->WorkWindow? {
         guard let active=NSWorkspace.shared.frontmostApplication,let app=active.bundleIdentifier,
               apps.contains(app),
               let list=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]],
@@ -82,7 +86,7 @@ struct WorkWindow:Equatable {
               let data=info[kCGWindowBounds as String] as? NSDictionary,
               let frame=CGRect(dictionaryRepresentation:data),frame.width>=350,frame.height>=240,
               let title=info[kCGWindowName as String] as? String,!title.isEmpty,
-              !["密码","口令","登录","解锁","password","sign in","login"].contains(where:title.localizedCaseInsensitiveContains)
+              !PageAdvice.sensitive(title)
               else{return nil}
         return WorkWindow(app:app,pid:active.processIdentifier,id:id,title:title,frame:frame)
     }
@@ -102,6 +106,8 @@ struct WorkSnapshot {
         let text=lines.map(\.text).joined(separator:"\n")
         let input=WorkInput(key:window.key,title:window.title,text:text,partial:true)
         let base=WorkReview.inspect(input,scenes:center.scenes,projects:center.ledger.projects,binding:binding)
-        return Self(window:window,lines:lines,report:center.ledger.compared(base))
+        var report=center.ledger.compared(base)
+        PageAdvice.local?.suggest(lines,scenes:center.scenes,report:&report)
+        return Self(window:window,lines:lines,report:report)
     }
 }

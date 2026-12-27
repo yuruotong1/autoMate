@@ -20,19 +20,30 @@ final class WorkFollow:ObservableObject {
     private var dismissal:DispatchWorkItem?
     private var progress:DispatchWorkItem?
     private let access:()->Bool
-    private let front:()->WorkWindow?
+    @Published private(set) var web=false
+    private var deadline=0.0
+    private let document:()->WorkWindow?
+    private let browser:()->WorkWindow?
+    private func front()->WorkWindow? {web ? browser():document()}
     private var processing:Task<Void,Never>?
     var changed:((Bool)->Void)?
     var showWork:(()->Void)?
     init(center:WorkCenter,access:@escaping ()->Bool=CGPreflightScreenCaptureAccess,
-         front:@escaping ()->WorkWindow?=WorkWindow.current) {
-        self.center=center;self.access=access;self.front=front
+         front:@escaping ()->WorkWindow?=WorkWindow.current,
+         browser:@escaping ()->WorkWindow?=WorkWindow.browser) {
+        self.center=center;self.access=access;self.document=front;self.browser=browser
     }
-    func start() {
+    func request(web:Bool) {
+        if !access(){_ = CGRequestScreenCaptureAccess()}
+        start(web:web)
+    }
+    func start(web:Bool=false) {
         guard !enabled else{return}
+        self.web=web
+        deadline=ProcessInfo.processInfo.systemUptime+15
         guard access() else{stop();denied=true;return}
         denied=false;enabled=true;changed?(true)
-        status="切到文档窗口，桐木会自动匹配项目和场景"
+        status=web ? "请在 15 秒内切到要核对的网页":"切到文档窗口，桐木会自动匹配项目和场景"
         observer=NSWorkspace.shared.notificationCenter.addObserver(
             forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main
         ){[weak self] _ in self?.poll()}
@@ -62,6 +73,14 @@ final class WorkFollow:ObservableObject {
         guard enabled else{return}
         guard access() else{stop();denied=true;return}
         let next=front()
+        if web {
+            if let target,target.key != next?.key {
+                stop("已离开原网页，跟随已停止。");return
+            }
+            if next==nil && ProcessInfo.processInfo.systemUptime>deadline {
+                stop("未选中网页，跟随已停止。");return
+            }
+        }
         if next==nil && NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             if snapshot != nil {snapshot=nil}
         }
@@ -131,6 +150,9 @@ final class WorkFollow:ObservableObject {
     }
     private func present(_ window:WorkWindow,lines:[ScreenLine],token:Int,revision:Int) {
         guard let center else{return}
+        if lines.contains(where:{PageAdvice.sensitive($0.text)}) {
+            stop("检测到登录或敏感信息，已停止跟随。");return
+        }
         let result=WorkSnapshot.inspect(window,lines:lines,center:center,binding:bindings[window.key])
         let report=result.report
         guard report.checked>0 || !report.sceneID.isEmpty || report.project != nil else{
@@ -138,23 +160,18 @@ final class WorkFollow:ObservableObject {
         }
         snapshot=result
         guard !report.reference else{return}
-        if report.checked==0 {
-            if let mark=reader?.target,!report.sceneID.isEmpty,budget.allow(window.key,at:ProcessInfo.processInfo.systemUptime) {
-                showTip(report.scene,"没找到可核对的字段。点这里检查场景。",target:mark,avoid:nil)
-            }
-            return
-        }
         let project=center.ledger.projects.first{$0.id==report.project}
-        let name=(project?.name ?? "项目待确认")+" · "+report.scene
-        let hint=report.issues.first.map{$0.field+" · "+$0.message} ?? report.summary
-        let key=window.key+name+hint
-        if budget.allow(key,at:ProcessInfo.processInfo.systemUptime),let mark=reader?.target {
-            let ring=result.firstBox.flatMap{marker.show($0,on:mark,guidance:true)}
-            showTip(name,hint,target:mark,avoid:ring)
+        let name=project.map{$0.name+" · "+report.scene} ?? report.scene
+        if let issue=report.issues.first,let box=result.firstBox,let mark=reader?.target {
+            let hint=issue.field+" · "+issue.message
+            if budget.allow(window.key+name+hint,at:ProcessInfo.processInfo.systemUptime) {
+                let ring=marker.show(box,on:mark,guidance:true)
+                showTip(name,hint,target:mark,avoid:ring)
+            }
         }
         // Log only a stable, independently identified scene. Do not write
         // screen-derived values, OCR excerpts or tasks into the ledger.
-        guard let project,report.checked>=2,!project.code.isEmpty,
+        guard !web,let project,report.checked>=2,!project.code.isEmpty,
               WorkReview.containsID(window.title,project.code),bindings[window.key]==nil else{return}
         let event=DispatchWorkItem{[weak self] in
             guard let self,self.matches(token),self.reader?.revision==revision,

@@ -7,6 +7,16 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <section id="live">
+    <div class="row"><span>● 本机跟随</span>
+      <select id="live-scene" aria-label="核对场景">
+        <option value="">自动识别</option><option value="test">测试记录</option>
+        <option value="meeting">会议纪要</option><option value="plan">开发计划书</option>
+      </select>
+      <button id="live-stop" title="Esc">停止</button>
+    </div>
+    <div role="status"><h3 id="live-title"></h3><p id="live-text"></p></div>
+  </section>
   <aside>
     <div class="brand"><img src="../generated/icon.png" alt="">桐木</div>
     <nav aria-label="工作台">
@@ -21,7 +31,7 @@
     </footer>
   </aside>
   <main>
-    <header><h1>核对材料</h1><button id="paste" title="Ctrl + V">粘贴</button><button id="open" class="primary" title="Ctrl + O">打开文件</button></header>
+    <header><h1>核对材料</h1><button id="follow" title="只在本机识别选中的窗口，标题变化即停止">跟随窗口</button><button id="paste" title="Ctrl + V">粘贴</button><button id="open" class="primary" title="Ctrl + O">打开文件</button></header>
     <div id="content"></div>
   </main>
   <div id="undo" role="status" hidden><span id="undoText"></span> <button id="restore" title="Ctrl + Z">撤销</button></div>

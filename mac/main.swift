@@ -231,7 +231,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let pending=MainActor.assumeIsolated {updates.hasReminder}
         status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
         status.button?.title=pending ? " 有更新":(model.workHint.isEmpty ? "":" •")
-        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(pending ? " · 点击查看更新":"")+(model.following ? " · 正在跟随文档，右键可停止":observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
+        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(pending ? " · 点击查看更新":"")+(model.following ? " · 正在跟随窗口，右键可停止":observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
     }
     func resize(){
         lastWatch=model.observing || model.following
@@ -383,7 +383,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         menu.items.last?.image=NSImage(systemSymbolName:"rectangle.grid.2x2",accessibilityDescription:nil)
         menu.addItem(.separator())
         add("查看待办",#selector(openTasks))
-        if center.follow.enabled {add("停止跟随文档",#selector(stopFollowing))}
+        if center.follow.enabled {add("停止跟随窗口",#selector(stopFollowing))}
         if controls {
             if panel.isVisible && !model.compact {add("收起到图标",#selector(shrink))}
             if model.run != nil {add("结束指导",#selector(endSkill))}

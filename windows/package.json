@@ -1,6 +1,6 @@
 {
   "name": "tongmu-desktop",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "桐木 · 核对材料，跟进待办",
   "main": "main.cjs",
@@ -32,6 +32,7 @@
     },
     "files": [
       "main.cjs",
+      "live.cjs",
       "preload.cjs",
       "updates.cjs",
       "ui/**",

@@ -857,11 +857,15 @@ private struct ReportDetail:View {
 private struct FollowButton:View {
     @ObservedObject var follow:WorkFollow
     var body:some View {
-        if !follow.enabled && !follow.denied && follow.status.isEmpty {
-            Button{follow.start()}label:{
+        if !follow.enabled {
+            Button{follow.request(web:false)}label:{
                 Label("跟随文档",systemImage:"eye")
             }.buttonStyle(.plain).foregroundStyle(pine)
             .help("在本机检查前台文档窗口，只记录核对统计，不保存画面。可随时停止。")
+            Button{follow.request(web:true)}label:{
+                Label("跟随网页",systemImage:"globe")
+            }.buttonStyle(.plain).foregroundStyle(pine)
+            .help("只在本机核对下一个前台浏览器窗口。切走或标题变化时停止。")
         }
     }
 }
@@ -885,7 +889,7 @@ private struct FollowBar:View {
                         Text("在系统设置中允许桐木录屏，按系统提示重新打开后再开启。").font(.caption).foregroundStyle(muted)
                     }else{
                         Text(follow.status.isEmpty ? "边写边检查，自动切换项目和场景":follow.status).fontWeight(.medium)
-                        Text("只看前台的 Word、WPS、Pages、文本编辑、预览和 Notion。仅记录核对统计，不保存画面。")
+                        Text(!follow.enabled ? "可随时重新开启。":follow.web ? "支持 Safari、Chrome、Edge、Firefox、Brave 和 Arc。离开窗口或标题变化即停止，不保存网页内容。":"只看前台的 Word、WPS、Pages、文本编辑、预览和 Notion。仅记录核对统计，不保存画面。")
                             .font(.caption).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
                     }
                 }
@@ -898,8 +902,8 @@ private struct FollowBar:View {
                         }
                     }
                 }
-                Button(follow.enabled ? "停止跟随":follow.denied ? "重试":"跟随文档"){
-                    if follow.enabled{follow.stop()}else{follow.start()}
+                Button(follow.enabled ? "停止跟随":follow.denied ? "重试":"知道了"){
+                    if follow.denied{follow.request(web:follow.web)}else{follow.stop()}
                 }.foregroundStyle(pine)
             }.padding(.horizontal,26).padding(.vertical,11).background(pine.opacity(0.055))
             .sheet(isPresented:$details){

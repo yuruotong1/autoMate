@@ -55,3 +55,13 @@ export async function test(){
   if(!(await readDocument('test.pdf',new TextEncoder().encode(raw))).includes('Tongmu'))throw Error('Offline PDF failed')
   console.log('PASS offline PDF')
 }
+
+export async function waitForHint(text){
+  const end=Date.now()+16000
+  while(Date.now()<end){
+    const watching=document.body.classList.contains('watching')
+    if(text ? watching&&document.querySelector('#live-title').textContent.includes(text) : !watching)return
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  throw Error('Live hint timeout '+text+' / '+document.querySelector('#live-title').textContent+' / '+document.querySelector('#message').textContent)
+}
