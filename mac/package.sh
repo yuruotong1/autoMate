@@ -29,6 +29,8 @@ if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
     node mac/notices.mjs > "$DEPENDENCY_NOTICE"
 fi
 bash mac/build.sh "$app"
+# The license now lives in Resources. Verify extraction in an empty directory.
+rm -f "$stage/Dependencies.txt"
 bash mac/distribution/sign-app.sh "$app" -
 python3 mac/update_feed.py metadata "$app/Contents/Info.plist" > "$out/release.json"
 archive=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).archive' "$out/release.json")
