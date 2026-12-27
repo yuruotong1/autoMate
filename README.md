@@ -1,10 +1,10 @@
 # <img src="imgs/logo.png" width="32" alt=""> autoMate · 桐木
 
-**写材料时帮你找遗漏，开完会帮你盯待办。** 桐木是一款在 Mac 本机工作的项目助手。
+**写材料时帮你找遗漏，开完会帮你盯待办。** 桐木支持 Apple 芯片 Mac 和 Windows x64，核对材料无需注册。
 
 把一份测试记录拖进来，看看哪里缺了证据。把会议纪要放进来，看看谁答应在什么时候做什么。已归档的项目文件有变动，桐木下次打开会接着核对。
 
-**Desktop preview · Apple Silicon · macOS 14+**. This branch replaces the v4 server. For the original web chat, notes, files, reminders, MCP server and setup guides, see [the v4.6.0 snapshot](https://github.com/yuruotong1/autoMate/tree/backup/pre-desktop-20261226). Older releases still contain the previous software. This preview does not migrate, read, or delete your old data.
+**Desktop preview · macOS 14+ (Apple Silicon) · Windows x64**. This branch replaces the v4 server. For the original web chat, notes, files, reminders, MCP server and setup guides, see [the v4.6.0 snapshot](https://github.com/yuruotong1/autoMate/tree/backup/pre-desktop-20261226). Older releases still contain the previous software. This preview does not migrate, read, or delete your old data.
 
 <img src="imgs/window-callout.png" width="532" alt="例会纪要样例中的负责人、截止日期与贴纸连线">
 
@@ -13,6 +13,29 @@
 [开发交接与测试进度](docs/handoff.md) · [桌面版验收清单](docs/acceptance.md)
 
 ## 先试一次
+
+在[试用版下载页](https://github.com/yuruotong1/autoMate/releases?q=desktop-v)找到最新的桐木桌面版。Mac 下载 `mac-arm64.zip` 结尾的压缩包，解压后把「桐木」移到「应用程序」。Windows 下载 `win-x64.exe` 结尾的安装包。首版 Mac 尚未公证，Windows 暂无发布者证书，系统可能提示无法确认开发者。
+
+打开「桐木」，切换示例的「原稿」和「修改稿」，看看实际结果和证据编号怎么补。拖入自己的材料就能核对。识别不出类型时，选一次标准即可，不需要建项目。点「复制清单」发给同事，清单会列出问题和行号。
+
+### Windows
+
+按 Ctrl + O 打开文件，也可以按 Ctrl + V 粘贴正文或截图。支持 DOCX、带文字的 PDF、TXT、Markdown、TSV、PNG、JPEG 和 WebP。一次最多打开 20 份，每份上限 32 MB、50 万字。粘贴内容和图片默认检查已看到的字段。确认内容完整后可点「按完整文档查漏」。
+
+- 会议纪要可使用「待办事项、负责人、截止日期」三列表格。确认提取结果后点「加入待办」。保存到本机后可以调整内容、日期和完成状态。提醒仅在运行时发出。
+- 打开方法开发计划书，点「带入草稿」，已有内容会自动填入新草稿。编辑时自动保存，可导出 Word。
+- 打开的原文只留在本次会话，修改文件后会自动复查，退出后重新打开即可。草稿和待办保存在本机应用数据目录中的 `workspace.json` 和恢复副本。两端数据独立，未接入云同步。跨重启项目关联、屏幕跟随、语音和自定义场景见下方 Mac 版。
+
+在 Windows 上使用 Node.js 24 开发和打包，在仓库根目录运行
+
+```sh
+npm ci --prefix windows
+npm test --prefix windows
+npm start --prefix windows
+npm run dist --prefix windows
+```
+
+### Mac
 
 有材料时，在访达中右键点 Word、PDF、文本或截图，选「打开方式 → 桐木」。也可以把材料拖到桐木应用图标。第一次打开无需先建项目。刚打开的材料排在「本次核对」，单份材料直接显示前三处问题。点原文行可展开上下文。回原来的编辑器修改并保存，桐木会复查仍在关联的文件。需要停止时点「保存原件后自动复查」旁的菜单。
 
@@ -140,13 +163,13 @@ bash tests/watch.sh  # synthetic frames, no capture permissions needed
 open "assist/.build/桐木.app"
 ```
 
-The script builds the native panel, bundles Node, the local MCP tools and Sparkle 2.11.1, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. Sparkle is fetched from its official release with a pinned SHA-256 checksum. The script does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
+The script builds the native panel, bundles Node, the local MCP tools and (when an update key is configured) Sparkle 2.11.1, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. Sparkle is fetched from its official release with a pinned SHA-256 checksum. The script does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
 
 ## 云端开发与试用版更新
 
-代码可以一直在云端改。GitHub Actions 的 `Desktop checks` 会在 Apple Silicon Mac 上编译、解压验收，并用一次性密钥检查更新包和更新说明的签名。普通提交和 PR 都不会发布给试用设备。
+代码可以一直在云端改。GitHub Actions 的 `Desktop checks` 会在 Windows 和 Apple Silicon Mac 上打包、启动验收，并用一次性密钥检查更新包和更新说明的签名。普通提交和 PR 都不会发布给试用设备。
 
-Actions 不上传安装包产物，也不建立 npm 缓存。`Clean Actions storage` 会在构建结束后和每天清理：删除超过 1 天的临时产物、超过 7 天的已完成运行记录，以及 7 天未使用的旧缓存。供设备更新的安装包保存在 Releases，清理工作流不会删除它们。
+普通检查不上传安装包，也不建立 npm 缓存。发布时 Windows 安装包只在两台构建机器间临时传递，发布作业结束就删除，另设一天过期。`Clean Actions storage` 会在构建结束后和每天清理：删除超过 1 天的临时产物、超过 7 天的已完成运行记录，以及 7 天未使用的旧缓存。供设备更新的安装包保存在 Releases，清理工作流不会删除它们。
 
 首次配置时，在装有 Node.js 和已登录 GitHub CLI 的云端运行一次：
 
@@ -154,19 +177,21 @@ Actions 不上传安装包产物，也不建立 npm 缓存。`Clean Actions stor
 bash mac/setup-updates.sh
 ```
 
-它会建立本项目的更新签名密钥，将私钥保存为仓库 secret `SPARKLE_PRIVATE_KEY`，公钥保存为仓库 variable `SPARKLE_PUBLIC_KEY`。私钥备份留在 `~/.config/automate/sparkle-ed25519.key`，不要提交到 Git。已有配置时脚本会停止，不会换掉旧设备信任的密钥。没有配置密钥的本地构建仍可运行，点「检查更新」会说明需要安装发布版。
+它会建立本项目的更新签名密钥，将私钥保存为仓库 secret `SPARKLE_PRIVATE_KEY`，公钥保存为仓库 variable `SPARKLE_PUBLIC_KEY`。私钥备份留在 `~/.config/automate/sparkle-ed25519.key`，不要提交到 Git。已有配置时脚本会停止，不会换掉旧设备信任的密钥。没有配置密钥的本地构建仍可运行，自动更新仅在配置公钥的发布版启用。
 
-调试完成后，到 Actions → `Publish desktop preview` → `Run workflow`，选择要分发的代码分支，填写改动说明。版本号可留空使用 `mac/Info.plist` 的值，也可填写如 `0.4.6`；构建编号自动递增。同一个版本号可以多次发布试用构建。也可以在云端执行：
+调试完成后打开 [Publish desktop preview](https://github.com/yuruotong1/autoMate/actions/workflows/desktop-release.yml)，选择 master，点「Run workflow」。两项都可以留空，默认沿用桌面版本号和最新提交标题，构建号自动递增。也可以在云端运行
 
 ```sh
-gh workflow run desktop-release.yml --ref master -f version=0.4.5 -f notes='接入点击更新'
+gh workflow run desktop-release.yml --ref master
 ```
 
-这个工作流需要先合入默认分支才会出现在 Actions 的手动运行入口。它会测试、打包、签名，将 ZIP 发布到独立的 `desktop-v版本-构建号` 预发布版本，最后更新 `desktop-updates` 分支里的签名更新列表。只有完整上传并核对过的安装包才会出现在列表里。签名不符、旧构建号或发布失败都会停止，不替换现有更新列表；失败后重新运行一次新的工作流，不复用已经发布的构建号。旧 v4/v5 服务器发行版不参与桌面更新。
+两端安装包放在同一个 `desktop-v版本-构建号` 预发布版本中。上传并回读核对两个安装包后，一起更新 `desktop-updates` 分支的 `appcast.xml` 和 `windows.json`。签名不符或旧构建号会中止发布，失败后请发起一次新的工作流。
+
+Windows 首次安装后，启动时和运行期间每小时检查一次更新。点左下角「有更新」，确认后下载并校验安装包，安装完成后重新启动。点「关于桐木」可关闭自动检查。更新说明、版本、构建号和安装包的 SHA-256 摘要由发布端签名，签名密钥不随应用发放。
 
 其它设备第一次从预发布版本下载 `autoMate-…-mac-arm64.zip`，解压后将「桐木.app」放进「应用程序」。0.4.4 及更早的桌面版需要手动替换一次。之后默认每小时检查一次。发现新版时，点菜单栏的「有更新」查看改动，确认后下载、验证、安装并重启。右键菜单栏图标或点悬浮窗「…」，也可以选「检查更新…」或关闭「自动检查更新」。退出前会自动保存技能，保存失败会返回编辑器，已保存的技能、附件及应用支持目录中的模型保留。
 
-目前试用包面向 Apple Silicon、macOS 14+，仍使用临时代码签名，尚未经过 Apple 公证。其它 Mac 首次打开时可能需要在「系统设置 → 隐私与安全性」中允许打开。这个工作流打的是标准版，不携带 BGE、Gemma 权重或 LiteRT 运行库。需要本地模型的实验构建请看下文。
+Mac 试用包面向 Apple Silicon、macOS 14+，仍使用临时代码签名，尚未经过 Apple 公证。其它 Mac 首次打开时可能需要在「系统设置 → 隐私与安全性」中允许打开。这个工作流打的是标准版，不携带 BGE、Gemma 权重或 LiteRT 运行库。需要本地模型的实验构建请看下文。
 
 更新发布工具的本地测试：
 

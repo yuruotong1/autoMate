@@ -181,7 +181,8 @@ export async function ingest(input,refresh=false){
       toast('已按最新原件复查')
     }
   }catch(error){
-    if(refresh){
+    if(refresh||docs.has(id)){
+      if(!refresh)go('review',id)
       const doc=docs.get(id)
       if(!doc||doc.error)return
       doc.error=error.message

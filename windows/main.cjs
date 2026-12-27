@@ -15,7 +15,10 @@ let win,available,checking,installing
 if(smoke){
   const temp=fs.mkdtempSync(path.join(app.getPath('temp'),'tongmu-check-'))
   app.setPath('userData',temp)
-  app.on('quit',()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:2}))
+  // Chromium may still hold the profile lock when Electron emits 'quit' on Windows.
+  app.on('quit',()=>{
+    try{fs.rmSync(temp,{recursive:true,force:true,maxRetries:2})}catch{}
+  })
   setTimeout(()=>app.exit(2),90000).unref()
 }
 if(!app.requestSingleInstanceLock())app.quit()
@@ -38,6 +41,15 @@ function serve(request){
 
 async function loadSource(file,id=randomUUID(),onlyChanged=false){
   const name=path.basename(file)
+  if(!onlyChanged){
+    for(const [knownId,known] of sources){
+      if(knownId!==id && known.file===file){
+        sources.delete(id)
+        id=knownId
+        break
+      }
+    }
+  }
   try{
     if(!path.isAbsolute(file)||/^[\\/]{2}/.test(file)||!types.includes(path.extname(file).slice(1).toLowerCase()))
       throw Error('请使用本地 Word (.docx)、PDF、文本或截图')
@@ -70,7 +82,7 @@ function handlers(){
     const result=await dialog.showOpenDialog(win,{properties:['openFile','multiSelections'],filters:[{name:'材料',extensions:types}]})
     if(result.filePaths.length>20)throw Error('一次最多打开 20 份材料')
     return result.filePaths.map(file=>{
-      const id=randomUUID()
+      const id=[...sources].find(([,source])=>source.file===file)?.[0] || randomUUID()
       sources.set(id,{file})
       return id
     })
@@ -110,7 +122,7 @@ function handlers(){
     installing=true
     try{
       const exe=await updates.download(available,config,updateDir)
-      const child=spawn(exe,[],{detached:true,stdio:'ignore',windowsHide:false})
+      const child=spawn(exe,['--updated'],{detached:true,stdio:'ignore',windowsHide:false})
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject)})
       child.unref()
       app.quit()

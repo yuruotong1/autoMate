@@ -1,6 +1,6 @@
 # 桐木桌面版开发交接
 
-从 `codex/work-assistant` 分支继续。当前源码版本为 **0.5.9 开发版**。最近完成内测打包验证的版本为 [0.5.8](https://github.com/yuruotong1/autoMate/commit/6ce82b0ad9dbb145c22d5533edcdc9cbf655c51c)。0.5.9 还没有完成整包验证或对外发布。
+0.6.0 延续了 `codex/work-assistant` 的工作台，新增 Windows 桌面版和两端点击更新。后续开发从 master 继续，发布方式见[云端开发与试用版更新](../README.md#云端开发与试用版更新)。
 
 ## 先跑通一件事
 
@@ -25,6 +25,6 @@
 - `bash tests/center.sh --live` 需在已解锁、显示器点亮的图形会话中重跑。本轮后两次运行时锁屏，无法读取测试窗口。真实 Word 和 WPS 的窗口跟随仍需单独验收。
 - 在 Apple 芯片 Mac 上运行 `bash mac/beta.sh` 验证 0.5.9 的打包、解压、签名检查和安装盘。正式分发还需 Developer ID 签名、Apple 公证和另一台 Mac 的下载安装验收。详见[验收清单](acceptance.md)和[分发说明](../README.md#独立内测包)。
 
-## 建议下一项
+## 0.6.0 复查
 
-当文档没有可靠项目编号、也未识别出场景时，让用户只选一份标准即可临时核对。当前详情页仍需选项目才能应用归类。临时核对应直接给出问题和原文，不新建项目、不修改历史归属、不生成持久待办。用无编号材料、多个项目编号冲突、同路径文件被替换三种情况验收。
+Mac 的临时核对只改本次显示结果，不能覆盖旧项目和待办归属。Windows 在 `windows/ui/review.mjs` 识别材料，使用 `studio-model.mjs` 的测试和会议字段。运行 `npm test --prefix windows` 检查去重前的提取、恢复和签名校验。打包后运行 `Tongmu.exe --smoke-test`，会在独立临时目录验收示例、Word、PDF、OCR、待办和草稿，不会写入真实工作区。

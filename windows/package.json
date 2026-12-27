@@ -15,7 +15,7 @@
   "devDependencies": {
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
-    "fflate": "0.8.2",
+    "fflate": "0.8.4",
     "pdfjs-dist": "6.5.438",
     "tesseract.js": "6.0.1",
     "@tesseract.js-data/chi_sim": "1.0.0",
@@ -49,5 +49,10 @@
       "createDesktopShortcut": true,
       "shortcutName": "桐木"
     }
+  },
+  "overrides": {
+    "tar": "8.2.2",
+    "minimatch@>=7": "11.0.28",
+    "semver@>=7": "7.8.6"
   }
 }
