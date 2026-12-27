@@ -72,7 +72,7 @@ final class WritingDraft:ObservableObject {
                     filledFrom[key]="项目要求"
                     continue
                 }
-                let originals=ledger.reports.filter{$0.project==owner.id && !$0.reference && !$0.partial && $0.fields[label] != nil}
+                let originals=ledger.reports.filter{ledger.current($0.id) && $0.project==owner.id && !$0.reference && !$0.partial && $0.fields[label] != nil}
                 let values=Set(originals.compactMap{$0.fields[label]}.map(WorkReview.valueKey))
                 guard values.count==1,let source=originals.first,let line=source.lines[label],
                       let value=source.fields[label],!WorkReview.isMissing(value),
@@ -124,7 +124,7 @@ final class WritingDraft:ObservableObject {
         guard ["方法名称","产品名称","软件版本","检测标准","技术依据"].contains(label) else{return nil}
         let actual=WorkReview.valueKey(text(step,field))
         guard !actual.isEmpty,let other=center.ledger.reports.first(where:{report in
-            guard report.project==project.id,!report.partial,!report.reference,let value=report.fields[label] else{return false}
+            guard center.ledger.current(report.id),report.project==project.id,!report.partial,!report.reference,let value=report.fields[label] else{return false}
             return WorkReview.valueKey(value) != actual
         }),let value=other.fields[label],let line=other.lines[label] else{return nil}
         return "请核对同项目的「"+other.title+"」第 "+String(line)+" 行，原文为「"+value+"」。"

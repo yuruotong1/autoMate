@@ -42,8 +42,10 @@ func exercise() throws {
     let backup=try WorkLedger.load(file)
     precondition(backup.todos.count==1 && backup.todos.first?.reminded != nil)
     print("PASS recheck on document replacement, persistence, due reminder, acknowledgement and deduplication")
-    center.loadSample()
-    precondition(center.inbox.first?.issues.count==2 && center.ledger.events.count==count)
+    let before=WorkExample(revised:false),after=WorkExample(revised:true)
+    precondition(before.report.issues.compactMap(\.line)==[5,6] && after.report.issues.isEmpty)
+    precondition(after.report.checked==6 && before.report.reference && !after.report.canRecord)
+    precondition(center.inbox.isEmpty && center.ledger.events.count==count)
     let foreign=WorkInput(key:"unbound",title:"临时记录",text:"方法名称：样品测试\n适用范围：样品")
     center.check(foreign)
     center.classify(foreign.key,project:a.id,scene:"plan")
@@ -418,3 +420,112 @@ func personalNotes()throws {
     print("PASS ordinary minutes, checklists, partial notes, source, cross-year date, single click and reclassification")
 }
 try personalNotes()
+
+func continuity() throws {
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let file=root.appendingPathComponent("continuity.json")
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let url=root.appendingPathComponent("验收会议纪要.txt")
+    let other=root.appendingPathComponent("第二份会议纪要.txt")
+    let moved=root.appendingPathComponent("归档会议纪要.txt")
+    let prior=WorkCenter(model:model,store:file)
+    let key=WorkInput.fingerprint(url.path)
+    let next=WorkInput.fingerprint(moved.path)
+    let base="""
+    会议纪要
+    项目编号：GH-15
+    项目名称：连续跟进验收
+    参会人员：小李
+    会议时间：2025-02-01
+    会议议题：复查记录
+    | 待办事项 | 负责人 | 截止日期 |
+    | --- | --- | --- |
+    | 复查报告 | 小李 | 2025-02-02 |
+    | 校准仪表 | 小王 | 2025-02-02 |
+    | 发送记录 | 小吴 | 2025-02-02 |
+    """
+    func write(_ content:String,_ location:URL)throws{
+        try Data(content.utf8).write(to:location,options:.atomic)
+    }
+    try write(base,url)
+    prior.read([url])
+    wait{!prior.busy}
+    precondition(prior.ledger.todos.count==3 && prior.ledger.files?[key]?.path==url.path)
+    var done=prior.ledger.todos[1]
+    done.done=true
+    let removed=prior.ledger.todos[2]
+    precondition(prior.change{$0.changeTask(done);$0.removeTask(removed)})
+    let deferred=base.replacingOccurrences(of:"2025-02-02",with:"2098-09-09")
+    try write(deferred,url)
+    let restored=WorkCenter(model:model,store:file)
+    var alerts=[String]()
+    restored.reminder={task,_,_ in if let task {alerts.append(task.title)}}
+    restored.refreshAlerts()
+    precondition(alerts.isEmpty && restored.waiting(restored.ledger.todos[0]))
+    restored.start()
+    wait{!restored.busy}
+    precondition(alerts.isEmpty && restored.ledger.todos.count==2 && restored.ledger.todos[1].done)
+    precondition(restored.ledger.todos[0].due==WorkLedger.parseDate("2098-09-09") && restored.isFollowing(key))
+    precondition(restored.selection==nil && restored.hasInput(key))
+    let count=restored.ledger.events.count
+    restored.tick()
+    wait{!restored.busy}
+    precondition(count==restored.ledger.events.count)
+    print("PASS restart rechecks rescheduled minutes before alerting, preserves dismissed and completed items")
+    try FileManager.default.moveItem(at:url,to:moved)
+    restored.tick()
+    wait{!restored.busy}
+    precondition(restored.missing.contains(key) && !restored.hasInput(key))
+    restored.refreshAlerts(WorkLedger.parseDate("2099-01-01")!)
+    precondition(alerts.isEmpty)
+    var personal=WorkTodo(project:WorkTodo.personal,title:"独立提醒")
+    personal.reschedule(WorkLedger.parseDate("2023-01-01"))
+    precondition(restored.change{$0.changeTask(personal)})
+    restored.tick()
+    wait{!restored.busy}
+    precondition(alerts==["独立提醒"])
+    restored.acknowledge(personal)
+    try FileManager.default.createSymbolicLink(at:url,withDestinationURL:moved)
+    restored.tick()
+    wait{!restored.busy}
+    precondition(restored.missing.contains(key) && alerts.count==1)
+    try FileManager.default.removeItem(at:url)
+    try write(deferred.replacingOccurrences(of:"GH-15",with:"GH-16"),other)
+    restored.read([other],replacing:key)
+    wait{!restored.busy}
+    precondition(restored.missing.contains(key) && restored.ledger.projects.count==1 && !restored.message.isEmpty)
+    restored.read([moved],replacing:key)
+    wait{!restored.busy}
+    precondition(restored.ledger.files?[next]?.path==moved.path && restored.ledger.files?[key]==nil)
+    precondition(restored.ledger.todos.count==3 && restored.ledger.todos[1].source==next && restored.ledger.todos[1].done)
+    precondition(restored.ledger.dismissedActions?[next]?.count==1 && restored.missing.isEmpty)
+    print("PASS missing file suppresses only linked alerts, symlink rejected, safe relocation preserves decisions")
+    try write("",moved)
+    restored.tick()
+    wait{!restored.busy}
+    precondition(restored.missing.contains(next))
+    try write(base,moved)
+    restored.tick()
+    wait{!restored.busy}
+    precondition(restored.alert?.title=="复查报告" && restored.ledger.todos.count==3 && restored.missing.isEmpty)
+    restored.acknowledge(restored.alert!)
+    restored.tick()
+    restored.stopFollowing(next)
+    wait{!restored.busy}
+    let cold=WorkCenter(model:model,store:file)
+    cold.tick()
+    wait{!cold.busy}
+    precondition(!cold.isFollowing(next) && cold.ledger.files?.isEmpty==true && !cold.hasInput(next))
+    precondition(cold.ledger.todos.count==3 && cold.alert==nil)
+    let raw=try String(contentsOf:file,encoding:.utf8)
+    precondition(!raw.contains(root.lastPathComponent))
+    print("PASS transient empty file recovers, stop during scan stays stopped and removes saved location")
+    cold.read([moved]);wait{!cold.busy}
+    try write(base.replacingOccurrences(of:"GH-15",with:"GH-16"),moved)
+    cold.tick();wait{!cold.busy}
+    precondition(cold.ledger.pendingKeys?.contains(next)==true && !cold.isFollowing(next))
+    precondition(cold.ledger.files?[next]==nil && cold.ledger.reports.isEmpty && cold.ledger.todos[0].sourceMissing==true)
+    print("PASS replacing watched document with another project stops access and isolates reminders")
+}
+try continuity()

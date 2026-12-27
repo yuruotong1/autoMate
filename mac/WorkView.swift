@@ -3,11 +3,19 @@ import AppKit
 // Use the property wrapper even with command line SDKs missing SwiftUIMacros.
 private typealias ViewState<T> = SwiftUI.State<T>
 
-private let pine=Color(red:0.03,green:0.42,blue:0.33)
+private let pine=Color(nsColor:NSColor(name:nil){appearance in
+    appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+        ? NSColor(srgbRed:0.34,green:0.83,blue:0.70,alpha:1)
+        : NSColor(srgbRed:0.03,green:0.42,blue:0.33,alpha:1)
+})
 private let muted=Color(nsColor:.secondaryLabelColor)
 private let line=Color.primary.opacity(0.09)
 private let paper=Color(nsColor:.textBackgroundColor)
-private let amber=Color(red:0.70,green:0.34,blue:0.04)
+private let amber=Color(nsColor:NSColor(name:nil){appearance in
+    appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+        ? NSColor(srgbRed:1,green:0.70,blue:0.38,alpha:1)
+        : NSColor(srgbRed:0.64,green:0.31,blue:0.04,alpha:1)
+})
 
 struct WorkView:View {
     @ObservedObject var center:WorkCenter
@@ -87,6 +95,9 @@ struct WorkView:View {
         }.labelStyle(.titleAndIcon).buttonStyle(.plain).padding(.horizontal,14).frame(width:208)
          .background(Color(nsColor:.windowBackgroundColor))
     }
+    private var showExample:Bool {
+        section==0 && selected==nil && query.isEmpty && reports.isEmpty && !todo.contains(where:{!$0.done})
+    }
     private var header:some View {
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:4) {
@@ -97,31 +108,24 @@ struct WorkView:View {
                             .buttonStyle(.plain).help("项目要求").accessibilityLabel("项目要求")
                     }
                 }
-                Text(selected.map{$0.code.isEmpty || $0.name==$0.code ? "拖入材料，或按 ⌘V 粘贴":"项目编号  "+$0.code} ?? "拖入文件，或按 ⌘V 粘贴正文和截图")
-                    .font(.callout).foregroundStyle(muted)
+                if let selected,!selected.code.isEmpty && selected.name != selected.code {
+                    Text(selected.code).font(.callout).foregroundStyle(muted)
+                }else if !showExample && section==0 {
+                    Text("拖入文件或按 ⌘V 粘贴").font(.callout).foregroundStyle(muted)
+                }
             }
             Spacer(minLength:4)
-            if center.busy {ProgressView().controlSize(.small)}
-            Button("粘贴核对"){center.paste()}.disabled(center.busy).help("粘贴正文、截图或文件  ⌘V")
+            if center.loading {ProgressView().controlSize(.small)}
+            Button{center.paste()}label:{Label("粘贴",systemImage:"doc.on.clipboard")}
+                .disabled(center.loading).help("粘贴正文、截图或文件  ⌘V")
             Button{center.chooseFiles()}label:{Label("核对文件",systemImage:"doc.badge.plus")}
-                .keyboardShortcut("o",modifiers:.command).buttonStyle(.borderedProminent).tint(pine).disabled(center.busy)
-        }.controlSize(.large).padding(.horizontal,26).frame(height:85)
-    }
-    private var starter:some View {
-        VStack(alignment:.leading,spacing:12) {
-            Label("直接放入一份材料",systemImage:"doc.text.magnifyingglass").font(.system(size:17,weight:.semibold))
-            Text("桐木会识别项目和场景，按要求查漏。会议纪要里的待办也会一起记下。")
-                .foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
-            Button("查看示例结果 →"){
-                center.loadSample()
-                if let example=center.inbox.first {sheet = .review(example)}
-            }.buttonStyle(.plain).foregroundStyle(pine).fontWeight(.medium)
-        }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
-         .background(pine.opacity(0.065),in:RoundedRectangle(cornerRadius:14))
+                .keyboardShortcut("o",modifiers:.command).buttonStyle(.borderedProminent).tint(pine).disabled(center.loading)
+        }.controlSize(.large).padding(.horizontal,26).frame(height:74)
     }
     private func reportRow(_ raw:WorkReport)->some View {
         let report=center.ledger.compared(raw)
         let note=center.noteSummary(report)
+        let stale = !center.ledger.current(report.id)
         let issues=note==nil ? report.issues.count:0
         let pending=center.inbox.contains{$0.id==raw.id}
         let group=center.ledger.projects.first{$0.id==report.project}?.name
@@ -133,14 +137,18 @@ struct WorkView:View {
                     Text(report.title).font(.system(size:14,weight:.medium)).lineLimit(1).truncationMode(.middle)
                     Text(note != nil ? "笔记 · 查看原文":(report.reference ? "仅供参考":pending ? "待归类":group ?? "未归类")+"  ·  "+report.scene)
                         .foregroundStyle(muted).font(.caption).lineLimit(1)
-                    if note==nil,let first=report.issues.first {
+                    if stale {
+                        Text(center.missing.contains(report.id) ? "暂时读不到原件，点此重新定位。":"上次核对结果")
+                            .font(.callout).foregroundStyle(amber)
+                    }else if note==nil,let first=report.issues.first {
                         Text(first.field+" · "+first.message).font(.callout).foregroundStyle(amber).lineLimit(2).padding(.bottom,4)
                     }
                 }
                 Spacer()
                 VStack(alignment:.trailing,spacing:4){
-                    Text(note ?? (issues>0 ? "\(issues) 项待核对":report.checked==0 ? "未匹配字段":"已核对 \(report.checked) 项"))
-                        .foregroundStyle(issues>0 ? amber:muted)
+                    if stale {Label(center.isFollowing(report.id) && !center.missing.contains(report.id) ? "复查中":"复查暂停",systemImage:"clock").foregroundStyle(muted)}
+                    else {Text(note ?? (issues>0 ? "\(issues) 项待核对":report.checked==0 ? "未匹配字段":"已核对 \(report.checked) 项"))
+                        .foregroundStyle(issues>0 ? amber:muted)}
                     Text(report.date,format:.dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(muted)
                 }
                 Image(systemName:"chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -162,7 +170,9 @@ struct WorkView:View {
                         Text([p,t.owner,t.evidence].filter{!$0.isEmpty}.joined(separator:" · ")).font(.caption).foregroundStyle(muted).lineLimit(1)
                     }
                     Spacer()
-                    if t.sourceMissing==true && !t.done {
+                    if center.waiting(t) && !t.done {
+                        Text("等待核对原件").foregroundStyle(amber)
+                    }else if t.sourceMissing==true && !t.done {
                         Text("原文有变 · 已暂停").foregroundStyle(amber)
                     }else if let due=t.due {
                         VStack(alignment:.trailing,spacing:4){
@@ -218,11 +228,11 @@ struct WorkView:View {
     }
     @ViewBuilder private var content:some View {
         if section==0 {
-            if reports.isEmpty && query.isEmpty && selected==nil {starter}
+            if showExample {FirstReview()}
             if let source=center.noteSource,query.isEmpty,reports.contains(where:{$0.id==source.id}){
                 NoteSuggestions(center:center,report:source)
             }
-            if let item=todo.first(where:{!$0.done && $0.sourceMissing != true}) {
+            if let item=todo.first(where:{!$0.done && !center.waiting($0) && $0.sourceMissing != true}) {
                 HStack{title("下一件事");Spacer();Button("全部待办"){section=1}.buttonStyle(.plain).foregroundStyle(pine)}
                 taskLine(item)
                 Divider()
@@ -337,7 +347,7 @@ struct WorkView:View {
             }
         }
         .dropDestination(for:URL.self){urls,_ in
-            guard !center.busy,!urls.isEmpty,urls.allSatisfy({$0.isFileURL}) else{return false}
+            guard !center.loading,!urls.isEmpty,urls.allSatisfy({$0.isFileURL}) else{return false}
             center.read(urls);return true
         } isTargeted:{dropping=$0}
         .onChange(of:center.intakeRequest){_,_ in query="";section=0}
@@ -357,6 +367,56 @@ struct WorkView:View {
             case .review(let r):ReportDetail(center:center,original:r)
             }
         }
+    }
+}
+
+private struct FirstReview:View {
+    @ViewState private var revised=false
+    @ViewState private var expanded=false
+    var body:some View {
+        let example=WorkExample(revised:revised)
+        VStack(alignment:.leading,spacing:20){
+            VStack(spacing:9){
+                Image(systemName:"doc.text.magnifyingglass").font(.system(size:33,weight:.regular)).foregroundStyle(pine)
+                    .accessibilityHidden(true)
+                Text("拖入文档，检查遗漏").font(.system(size:20,weight:.semibold))
+                Text("按 ⌘V 粘贴截图做核对，或粘贴纪要提取待办。")
+                    .foregroundStyle(muted).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            }.padding(.vertical,15).frame(maxWidth:.infinity)
+            VStack(alignment:.leading,spacing:13){
+                HStack{
+                    Text("示例 · 温度记录仪测试").font(.headline)
+                    Spacer()
+                    Picker("示例版本",selection:$revised){
+                        Text("原稿").tag(false)
+                        Text("修改稿").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:154)
+                }
+                Divider()
+                ForEach([5,6],id:\.self){n in
+                    let issue=example.report.issues.first{$0.line==n}
+                    HStack(alignment:.top,spacing:12){
+                        Image(systemName:issue==nil ? "checkmark.circle.fill":"exclamationmark.circle")
+                            .font(.title3).foregroundStyle(issue==nil ? pine:amber).accessibilityHidden(true)
+                        VStack(alignment:.leading,spacing:4){
+                            Text(example.rows[n-1]).fontWeight(.medium)
+                            if let issue {
+                                Text(issue.message).font(.callout).foregroundStyle(amber)
+                            }
+                        }
+                        Spacer()
+                        Text("第 "+String(n)+" 行").font(.caption).foregroundStyle(muted)
+                    }.frame(minHeight:37,alignment:.top)
+                }
+                DisclosureGroup(isExpanded:$expanded){
+                    Text(example.rows.joined(separator:"\n")).lineSpacing(3).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
+                }label:{
+                    Text((example.report.issues.isEmpty ? "已核对 "+String(example.report.checked)+" 项":String(example.report.issues.count)+" 项待核对")+(expanded ? " · 收起全文":" · 查看全文")).foregroundStyle(pine)
+                }
+            }.padding(18).background(pine.opacity(0.045),in:RoundedRectangle(cornerRadius:14))
+                .overlay(RoundedRectangle(cornerRadius:14).stroke(line))
+        }.padding(.bottom,4)
     }
 }
 
@@ -462,6 +522,7 @@ private struct TaskForm:View {
                 ForEach(center.ledger.projects){p in Text(p.name).tag(p.id)}
             }.disabled(task.source != nil)
             if !task.evidence.isEmpty {Text(task.evidence).foregroundStyle(muted).textSelection(.enabled)}
+            if center.waiting(task) {Text("原件暂时无法核对，提醒已暂停。手动保存后会按此处的时间提醒。").foregroundStyle(amber)}
             if task.sourceMissing==true {Text("原文已变化。保存后将作为手动待办继续提醒。").foregroundStyle(amber)}
             TextField("要跟进什么？",text:$task.title)
             TextField("负责人（选填）",text:$task.owner)
@@ -503,7 +564,9 @@ private struct ReportDetail:View {
     }
     private var ready:Bool {center.hasInput(original.id)}
     @ViewBuilder private var assignment:some View {
-        if report.reference {
+        if center.missing.contains(report.id) {
+            Text("暂时读不到原件。恢复后会自动复查，关联提醒已暂停。").foregroundStyle(amber)
+        }else if report.reference {
             Label("参考资料，仅查看检查结果，不写入项目。",systemImage:"book").foregroundStyle(muted)
         }else if ready && !correcting && !center.inbox.contains(where:{$0.id==report.id}) {
             HStack{
@@ -553,7 +616,7 @@ private struct ReportDetail:View {
                     }
                 }
             }else{
-                Text(current.scene+"   ·   "+current.summary).foregroundStyle(pine)
+                Text((center.ledger.current(current.id) ? "":"上次结果 · ")+current.scene+"   ·   "+current.summary).foregroundStyle(pine)
                 assignment
                 Divider()
                 ScrollView{
@@ -601,8 +664,13 @@ private struct ReportDetail:View {
             Divider()
             HStack{
                 if center.isFollowing(current.id) {
-                    Label("文件更新时自动复查",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(pine)
-                    Button("停止"){center.stopFollowing(current.id)}
+                    if center.missing.contains(current.id) {
+                        Button("重新定位原件…"){dismiss();center.locate(current.id)}
+                    }else{
+                        let local=center.ledger.files?[current.id] != nil
+                        Label(local ? "文件更新后自动复查，重启后继续":"本次打开期间自动复查",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(pine)
+                    }
+                    Button("停止复查"){center.stopFollowing(current.id)}
                 }
                 Spacer()
                 Button("移除记录"){if center.forget(current.id){dismiss()}}

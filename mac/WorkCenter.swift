@@ -63,7 +63,9 @@ final class WorkCenter:ObservableObject {
     @Published var selection:UUID?
     @Published private(set) var inbox=[WorkReport]()
     @Published var message=""
-    @Published private(set) var busy=false
+    @Published private(set) var loading=false
+    private var polling=false
+    var busy:Bool {loading || polling}
     @Published private(set) var alert:WorkTodo?
     @Published private(set) var alertCount=0
     @Published private(set) var alertEarly=false
@@ -79,14 +81,26 @@ final class WorkCenter:ObservableObject {
     private var pages:AnyCancellable?
     private var timer:Timer?
     var attention:((String?)->Void)?
-    private var sources=[String:URL]()
-    private var stamp=[String:Date]()
-    private var reading=Set<String>()
+    private var sources=[String:WorkFile]()
+    private var stamp=[String:WorkFile.Stamp]()
+    private var reading=[String:UUID]()
+    private var pendingSources=[String:WorkFile]()
+    @Published private(set) var missing=Set<String>()
+    private var wakeObserver:NSObjectProtocol?
     init(model:Assistant,store:URL?=nil){
         file=store ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
             .appendingPathComponent("桐木/Workspace/records.json")
         do{ledger=try WorkLedger.load(file)}
         catch{damaged=true;message=error.localizedDescription}
+        // Do not surface yesterday's deadlines or use unverified evidence
+        // until the first pass has re-read each linked document.
+        for (key,link) in ledger.files ?? [:] {
+            guard ledger.reports.contains(where:{$0.id==key && $0.project==link.project}) else{continue}
+            ledger.suspend(key)
+            let source=WorkFile(URL(fileURLWithPath:link.path),parent:link.parent)
+            if source.key==key && link.path.hasPrefix("/") {sources[key]=source}
+            else{missing.insert(key)}
+        }
         pages=model.$pages.sink{[weak self] pages in
             let valid=pages.map{$0.prepared()}.filter{!$0.name.isEmpty}
             let scenes=WorkScene.catalog(valid)
@@ -95,20 +109,66 @@ final class WorkCenter:ObservableObject {
 
         }
     }
+    deinit {
+        timer?.invalidate()
+        if let wakeObserver {NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)}
+    }
     func start(){
         guard timer==nil else{return}
         timer=Timer.scheduledTimer(withTimeInterval:6,repeats:true){[weak self] _ in self?.tick()}
+        wakeObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,
+            object:nil,queue:.main){[weak self] _ in self?.tick()}
         tick()
     }
     func tick(_ now:Date=Date()){
-        refreshAlerts(now)
-        guard !busy else{return}
-        for (key,url) in sources where !reading.contains(key) {
-            guard let date=(try? FileManager.default.attributesOfItem(atPath:url.path))?[.modificationDate] as? Date,
-                  date != stamp[key] else{continue}
-            read([url],watch:true)
-            break
+        guard !polling,!sources.isEmpty else{refreshAlerts(now);return}
+        let queue=sources.values.filter{reading[$0.key]==nil}
+        guard !queue.isEmpty else{refreshAlerts(now);return}
+        polling=true
+        let previous=stamp
+        // Check every source off the UI thread. A missing or unreadable file
+        // must not prevent the remainder of a batch from being refreshed.
+        Task{ @MainActor [weak self] in
+            for source in queue {
+                guard self?.sources[source.key]?.revision==source.revision,self?.reading[source.key]==nil else{continue}
+                let result=await Task.detached(priority:.utility){
+                    Result{try source.read(after:previous[source.key])}
+                }.value
+                guard let self,self.sources[source.key]?.revision==source.revision,self.reading[source.key]==nil else{continue}
+                switch result {
+                case .success(.none):break
+                case .success(.some(let copy)):
+                    self.receive(copy,source:source,watch:true)
+                case .failure:
+                    self.suspend(source.key)
+                }
+            }
+            self?.polling=false
+            self?.refreshAlerts(now)
         }
+    }
+    func waiting(_ task:WorkTodo)->Bool {
+        guard task.manual != true,let key=task.source else{return false}
+        return !ledger.current(key)
+    }
+    private func suspend(_ key:String) {
+        stamp[key]=nil
+        guard missing.insert(key).inserted else{return}
+        if ledger.reports.contains(where:{$0.id==key}) {ledger.suspend(key)}
+        inputs[key]=nil;notes[key]=nil
+        if noteSource?.id==key {noteSource=nil}
+        if alert != nil {refreshAlerts()}
+    }
+    private func receive(_ copy:WorkFile.Snapshot,source:WorkFile,watch:Bool){
+        let key=source.key
+        if copy.input.partial && ledger.files?[key] != nil {
+            suspend(key)
+            if !watch {message="文件内容不完整，已暂停复查。请检查原件。"}
+            return
+        }
+        sources[key]=source;stamp[key]=copy.stamp
+        missing.remove(key)
+        check(copy.input,watch:watch,importing:!watch)
     }
     @discardableResult func change(_ body:(inout WorkLedger)throws->Void)->Bool {
         guard !damaged else{message=WorkLedger.Error.damaged.localizedDescription;return false}
@@ -122,7 +182,13 @@ final class WorkCenter:ObservableObject {
         }catch{message=error.localizedDescription;return false}
     }
     func refreshAlerts(_ now:Date=Date()){
-        let due=ledger.todos.filter{$0.needsAlert(now)}.sorted{a,b in
+        let due=ledger.todos.filter{task in
+            guard !waiting(task),task.needsAlert(now) else{return false}
+            // Reveal newly due linked items only after the whole scan.
+            if task.manual != true,let key=task.source,sources[key] != nil,
+               (polling || reading[key] != nil),task.id != alert?.id {return false}
+            return true
+        }.sorted{a,b in
             if a.isEarly(now) != b.isEarly(now){return !a.isEarly(now)}
             return (a.nextAlert ?? now)<(b.nextAlert ?? now)
         }
@@ -134,7 +200,7 @@ final class WorkCenter:ObservableObject {
         reminder?(next,early,due.count)
     }
     func acknowledge(_ item:WorkTodo,delay:Bool=false,now:Date=Date()){
-        guard var task=ledger.todos.first(where:{$0.id==item.id}),task.needsAlert(now),task.due==item.due else{return}
+        guard var task=ledger.todos.first(where:{$0.id==item.id}),!waiting(task),task.needsAlert(now),task.due==item.due else{return}
         if task.isEarly(now) {task.earlySeen=now}
         else if delay {task.snoozedUntil=now.addingTimeInterval(3600);task.reminded=nil}
         else {task.reminded=now}
@@ -231,13 +297,27 @@ final class WorkCenter:ObservableObject {
         var recorded=false
         if let old=ledger.reports.first(where:{$0.id==report.id}),
            old.project != report.project || old.sceneID != report.sceneID || !report.canRecord {
-            change{$0.hold(report.id)}
+            guard change({$0.hold(report.id)}) else{suspend(input.key);return}
         }
         if ledger.pendingKeys?.contains(report.id)==true {
+            pendingSources[report.id]=sources[report.id]
+            releaseSource(report.id)
             message="文件内容与上次归类不同，已暂停比对。请重新选择项目和场景。"
         }else if report.canRecord {
+            let oldFile=ledger.files?[report.id]
+            if let source=sources[report.id],!input.partial,let project=report.project {
+                if next.files==nil {next.files=[:]}
+                next.files?[report.id]=ProjectFile(project:project,path:source.url.path,parent:source.parent)
+            }
+            next.stale?.remove(report.id)
             let modified=next.record(report)
-            recorded = !modified || change{$0=next}
+            if modified || next.files?[report.id] != oldFile {
+                recorded=change{$0=next}
+                if !recorded,sources[report.id] != nil {suspend(report.id);return}
+            }else{
+                if !ledger.current(report.id) {ledger.stale?.remove(report.id)}
+                recorded=true
+            }
             if modified && watch && recorded {
                 let count=ledger.compared(report).issues.count
                 attention?(count==0 ? "重新核对后未发现规则内问题":"文件有更新 · \(count) 项待核对")
@@ -256,6 +336,7 @@ final class WorkCenter:ObservableObject {
         let review=WorkReview.inspect(input,scenes:scenes,projects:ledger.projects,binding:binding)
         guard review.project==project else{message=review.reason;return}
         guard change({$0.assign(key,to:binding)}) else{return}
+        if let restored=pendingSources.removeValue(forKey:key){sources[key]=restored}
         check(input)
     }
     @discardableResult func forget(_ key:String)->Bool{
@@ -263,7 +344,7 @@ final class WorkCenter:ObservableObject {
         inbox.removeAll{$0.id==key}
         notes[key]=nil
         if noteSource?.id==key {noteSource=nil}
-        inputs[key]=nil;sources[key]=nil;stamp[key]=nil;return true
+        inputs[key]=nil;pendingSources[key]=nil;releaseSource(key);return true
     }
     func removeProject(_ id:UUID)->Bool {
         let keys=Set(ledger.reports.filter{$0.project==id}.map(\.id)+inbox.filter{$0.project==id}.map(\.id))
@@ -271,7 +352,7 @@ final class WorkCenter:ObservableObject {
         follow.stop()
         inbox.removeAll{keys.contains($0.id)}
         if noteSource?.project==id {noteSource=nil}
-        for key in keys {inputs[key]=nil;sources[key]=nil;stamp[key]=nil;notes[key]=nil}
+        for key in keys {inputs[key]=nil;pendingSources[key]=nil;releaseSource(key);notes[key]=nil}
         selection=nil
         return true
     }
@@ -279,20 +360,24 @@ final class WorkCenter:ObservableObject {
         let keys=ledger.reports.filter{$0.project==project}.map(\.id)
         for key in keys {if let input=inputs[key]{check(input,watch:true)}}
     }
-    func loadSample(){
-        check(WorkInput(key:"demo:test",title:"示例 · 测试记录",text:"产品名称：温度记录仪\n软件版本：v2.1\n测试环境：室温 23 ℃\n预期结果：偏差小于 1 ℃\n实际结果：通过\n证据编号：待补充",historical:true))
-    }
     func sampleText(_ key:String)->String? {inputs[key]?.text}
     func hasInput(_ key:String)->Bool {inputs[key] != nil}
     func isFollowing(_ key:String)->Bool {sources[key] != nil}
-    func stopFollowing(_ key:String){sources[key]=nil;stamp[key]=nil;objectWillChange.send()}
+    private func releaseSource(_ key:String){
+        sources[key]=nil;stamp[key]=nil;reading[key]=nil;missing.remove(key)
+    }
+    func stopFollowing(_ key:String){
+        if ledger.files?[key] != nil && !change({$0.files?[key]=nil}) {return}
+        releaseSource(key);objectWillChange.send()
+        refreshAlerts()
+    }
     func readPicture(_ image:CGImage){
-        guard !busy else{return}
-        busy=true;message=""
+        guard !loading else{return}
+        loading=true;message=""
         let job=Task.detached(priority:.userInitiated){SkillContext.ocr(image)}
         Task{@MainActor [weak self] in
             let words=await job.value
-            self?.busy=false;self?.receiveText(words,image:true)
+            self?.loading=false;self?.receiveText(words,image:true)
         }
     }
     func checkAsDocument(_ key:String){
@@ -300,48 +385,75 @@ final class WorkCenter:ObservableObject {
         input.partial=false
         check(input,importing:true)
     }
+    func locate(_ key:String){
+        guard !loading,missing.contains(key) else{return}
+        let panel=NSOpenPanel()
+        panel.prompt="重新关联"
+        panel.message="选择移动后的原件。桐木会先核对项目和文档类型。"
+        panel.begin{[weak self] result in
+            if result == .OK,let url=panel.url {self?.read([url],replacing:key)}
+        }
+    }
+    private func relocate(_ old:String,source:WorkFile,copy:WorkFile.Snapshot){
+        guard missing.contains(old),ledger.files?[old] != nil else{return}
+        if source.key==old {receive(copy,source:source,watch:false);return}
+        let review=WorkReview.inspect(copy.input,scenes:scenes,projects:ledger.projects)
+        var next=ledger
+        guard let project=review.project,!inbox.contains(where:{$0.id==source.key}),
+              next.relocate(old,to:review,link:ProjectFile(project:project,path:source.url.path,parent:source.parent)) else{
+            message="无法确认是同一个项目和文档类型，原关联已保留。";return
+        }
+        guard change({$0=next}) else{return}
+        releaseSource(old)
+        inputs[old]=nil;notes[old]=nil
+        receive(copy,source:source,watch:false)
+    }
     func chooseFiles(){
-        guard !busy else{return}
+        guard !loading else{return}
         let panel=NSOpenPanel()
         panel.allowsMultipleSelection=true
         panel.prompt="核对文件"
-        panel.message="本机核对 Word、PDF、文本和截图。本次运行期间会在文件更新后重新核对，可随时停止。"
+        panel.message="已归档的完整项目文件会在本机记住位置，重启后继续复查。可在记录中停止。"
         panel.allowedContentTypes=[.pdf,.image,.plainText,.rtf]+["doc","docx","md","csv"].compactMap{UTType(filenameExtension:$0)}
         panel.begin{[weak self] result in
             if result == .OK {self?.read(panel.urls)}
         }
     }
-    func read(_ urls:[URL],watch:Bool=false){
-        guard !busy,!urls.isEmpty else{return}
+    func read(_ urls:[URL],replacing:String?=nil){
+        guard !loading,!urls.isEmpty else{return}
         guard urls.count<=20 else{message="每次最多核对 20 份文档。";return}
-        busy=true;message=""
+        loading=true;message=""
+        let request=UUID()
         let keys=urls.map{WorkInput.fingerprint($0.standardizedFileURL.path)}
-        reading.formUnion(keys)
+        for key in keys {reading[key]=request}
         let batch=Task.detached(priority:.userInitiated){
-            urls.map{ url in
-                let date=(try? FileManager.default.attributesOfItem(atPath:url.path))?[.modificationDate] as? Date
-                return (url,date,Result{try WorkInput.file(URL(fileURLWithPath:url.path))})
+            urls.map{url in
+                let source=WorkFile(url)
+                return (source,Result{try source.read()})
             }
         }
         Task{@MainActor [weak self] in
             let results=await batch.value
             guard let self else{return}
-            self.busy=false;self.reading.subtract(keys)
             var errors=[String]()
-            for (i,item) in results.enumerated(){
-                let (url,date,result)=item
-                if watch && self.sources[keys[i]]==nil{continue}
+            for (source,result) in results {
+                let key=source.key
+                guard self.reading[key]==request else{continue}
+                self.reading[key]=nil
                 switch result{
-                case .success(let input):
-                    self.sources[input.key]=url;self.stamp[input.key]=date
-                    self.check(input,watch:watch,importing:!watch)
+                case .success(.some(let copy)):
+                    if let replacing {self.relocate(replacing,source:source,copy:copy)}
+                    else{self.receive(copy,source:source,watch:false)}
+                case .success(.none):break
                 case .failure(let error):
-                    self.stopFollowing(keys[i])
-                    errors.append(url.lastPathComponent+" · "+error.localizedDescription)
+                    if self.sources[key] != nil {self.suspend(key)}
+                    errors.append(source.url.lastPathComponent+" · "+error.localizedDescription)
                 }
             }
-            if urls.count>1 && !watch {self.selection=nil}
+            self.loading=false
+            if urls.count>1 {self.selection=nil}
             if !errors.isEmpty {self.message=errors.joined(separator:"\n")}
+            self.refreshAlerts()
         }
     }
 }

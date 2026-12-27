@@ -79,7 +79,7 @@ extension WorkCenter {
         check(input,importing:!image)
     }
     func paste(_ board:NSPasteboard = .general){
-        guard !busy else{return}
+        guard !loading else{return}
         if let urls=board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],!urls.isEmpty {
             read(urls);return
         }

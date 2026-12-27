@@ -47,6 +47,12 @@ struct WorkEvent: Codable, Identifiable {
     var source:String
 }
 
+struct ProjectFile:Codable,Equatable {
+    let project:UUID
+    let path:String
+    let parent:String
+}
+
 struct WorkLedger: Codable {
     var projects=[WorkProject]()
     var bindings=[String:WorkBinding]()
@@ -56,6 +62,18 @@ struct WorkLedger: Codable {
     var pendingKeys:Set<String>?
     var drafts:[String:ProjectDraft]?
     var dismissedActions:[String:Set<String>]?
+    var files:[String:ProjectFile]?
+    var stale:Set<String>?
+
+    func current(_ key:String)->Bool {stale?.contains(key) != true}
+    mutating func suspend(_ key:String) {
+        if stale==nil {stale=[]}
+        stale?.insert(key)
+    }
+    mutating func disconnect(_ key:String) {
+        files?[key]=nil
+        stale?.remove(key)
+    }
 
     mutating func log(_ project:UUID,_ text:String,source:String="",now:Date=Date()){
         events.insert(WorkEvent(project:project,date:now,text:text,source:source),at:0)
@@ -78,7 +96,7 @@ struct WorkLedger: Codable {
         }
     }
     mutating func remove(_ id:UUID) {
-        for report in reports where report.project==id {dismissedActions?[report.id]=nil}
+        for report in reports where report.project==id {dismissedActions?[report.id]=nil;disconnect(report.id)}
         projects.removeAll{$0.id==id}
         drafts=drafts?.filter{$0.value.project != id}
         reports.removeAll{$0.project==id}
@@ -114,6 +132,7 @@ struct WorkLedger: Codable {
         log(old.project,"移除待办 · "+old.title)
     }
     mutating func forgetReport(_ key:String){
+        disconnect(key)
         dismissedActions?[key]=nil
         pendingKeys?.remove(key)
         bindings.removeValue(forKey:key)
@@ -125,6 +144,7 @@ struct WorkLedger: Codable {
     // across relaunch. Keep existing tasks until the user resolves the move.
     mutating func hold(_ key:String){
         guard let old=reports.first(where:{$0.id==key}),let project=old.project else{return}
+        disconnect(key)
         reports.removeAll{$0.id==key}
         bindings.removeValue(forKey:key)
         pendingKeys=(pendingKeys ?? []).union([key])
@@ -146,12 +166,12 @@ struct WorkLedger: Codable {
     // Compare the latest full documents dynamically. Fixing either side removes
     // the discrepancy without editing the source or assuming which side is right.
     func compared(_ report:WorkReport) -> WorkReport {
-        guard let project=report.project,!report.reference else{return report}
+        guard let project=report.project,!report.reference,current(report.id) else{return report}
         var result=report
         for field in ["方法名称","产品名称","软件版本","检测标准","技术依据"] {
             guard let value=report.fields[field],
                   let other=reports.first(where:{ item in
-                      guard item.project==project,item.id != report.id,!item.partial,!item.reference,
+                      guard current(item.id),item.project==project,item.id != report.id,!item.partial,!item.reference,
                             let b=item.fields[field] else{return false}
                       return WorkReview.valueKey(b) != WorkReview.valueKey(value)
                   }) else{continue}
@@ -272,5 +292,34 @@ extension WorkLedger {
         if old?.completed != draft.completed || old?.total != draft.total {
             log(draft.project,"草稿 · 已写 \(draft.completed) / \(draft.total) 项",source:name,now:now)
         }
+    }
+}
+
+extension WorkLedger {
+    // A moved file is still the same source. Transfer user decisions together
+    // with its identity so a completed or dismissed item never reappears.
+    mutating func relocate(_ key:String,to report:WorkReport,link:ProjectFile)->Bool {
+        let new=report.id
+        guard new != key,let i=reports.firstIndex(where:{$0.id==key}),
+              !reports.contains(where:{$0.id==new}),bindings[new]==nil,
+              pendingKeys?.contains(new) != true,files?[new]==nil,
+              !todos.contains(where:{$0.source==new}),dismissedActions?[new]==nil,
+              report.canRecord,!report.partial,reports[i].project==report.project,
+              reports[i].sceneID==report.sceneID,report.project==link.project else{return false}
+        reports[i].id=new
+        bindings[new]=bindings.removeValue(forKey:key)
+        if let dismissed=dismissedActions?.removeValue(forKey:key) {dismissedActions?[new]=dismissed}
+        for j in todos.indices {
+            if todos[j].source==key {todos[j].source=new}
+            if let token=todos[j].commandKey,token.hasPrefix("note:"+key+"#") {
+                todos[j].commandKey="note:"+new+String(token.dropFirst(5+key.count))
+            }
+        }
+        disconnect(key)
+        if files==nil {files=[:]}
+        files?[new]=link
+        _=record(report)
+        log(link.project,"已重新关联原件",source:report.title,now:report.date)
+        return true
     }
 }
