@@ -9,7 +9,15 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/automate-update-test.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 "$out/桐木.app/Contents/MacOS/Tongmu" --test-updater
 cp "$out/appcast.xml" "$stage/appcast.xml"
-printf '\nmodified\n' >> "$stage/appcast.xml"
+python3 - "$stage/appcast.xml" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+data = path.read_bytes()
+changed = data.replace(b'<title>', b'<title>Changed ', 1)
+assert changed != data
+path.write_bytes(changed)
+PY
 if "$sparkle/bin/sign_update" --ed-key-file "$key" --verify "$stage/appcast.xml" > "$stage/verify.log" 2>&1; then
  echo 'FAIL modified appcast was accepted' >&2; exit 1
 fi
