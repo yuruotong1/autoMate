@@ -2,6 +2,8 @@
 
 **写材料时帮你找遗漏，开完会帮你盯待办。** 桐木支持 Apple 芯片 Mac 和 Windows x64，核对材料无需注册。
 
+[下载桐木 · Mac 和 Windows](https://github.com/yuruotong1/autoMate/blob/desktop-updates/README.md)
+
 把一份测试记录拖进来，看看哪里缺了证据。把会议纪要放进来，看看谁答应在什么时候做什么。已归档的项目文件有变动，桐木下次打开会接着核对。
 
 **Desktop preview · macOS 14+ (Apple Silicon) · Windows x64**. This branch replaces the v4 server. For the original web chat, notes, files, reminders, MCP server and setup guides, see [the v4.6.0 snapshot](https://github.com/yuruotong1/autoMate/tree/backup/pre-desktop-20261226). Older releases still contain the previous software. This preview does not migrate, read, or delete your old data.
@@ -14,7 +16,7 @@
 
 ## 先试一次
 
-在[试用版下载页](https://github.com/yuruotong1/autoMate/releases?q=desktop-v)找到最新的桐木桌面版。Mac 下载 `mac-arm64.zip` 结尾的压缩包，解压后把「桐木」移到「应用程序」。Windows 下载 `win-x64.exe` 结尾的安装包。首版 Mac 尚未公证，Windows 暂无发布者证书，系统可能提示无法确认开发者。
+打开[下载页](https://github.com/yuruotong1/autoMate/blob/desktop-updates/README.md)，选 Mac 或 Windows。可以把同一个链接发给试用者，发布新版后链接不变。
 
 打开「桐木」，切换示例的「原稿」和「修改稿」，看看实际结果和证据编号怎么补。拖入自己的材料就能核对。识别不出类型时，选一次标准即可，不需要建项目。点「复制清单」发给同事，清单会列出问题和行号。
 

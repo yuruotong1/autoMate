@@ -27,6 +27,7 @@ assets=("$out/$archive" "$out/appcast.xml" "$out/SHA256SUMS")
 if [[ -f "$out/windows.json" ]]; then
  win=$(node -p 'require("./windows/updates.cjs").installerName(JSON.parse(require("fs").readFileSync(process.argv[1])))' "$out/windows.json")
  assets+=("$out/$win" "$out/windows.json")
+ python3 mac/update_feed.py downloads "$out/appcast.xml" "$out/windows.json" "$repository" > "$stage/README.md"
 fi
 gh release create "$tag" "${assets[@]}" \
  --repo "$repository" --target "$(git rev-parse HEAD)" --draft --prerelease --latest=false \
@@ -55,6 +56,8 @@ git update-index --add --cacheinfo "100644,$blob,appcast.xml"
 if [[ -f "$out/windows.json" ]]; then
  win_blob=$(git hash-object -w "$out/windows.json")
  git update-index --add --cacheinfo "100644,$win_blob,windows.json"
+ page_blob=$(git hash-object -w "$stage/README.md")
+ git update-index --add --cacheinfo "100644,$page_blob,README.md"
 fi
 tree=$(git write-tree)
 commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

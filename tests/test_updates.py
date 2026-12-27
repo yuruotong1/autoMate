@@ -1,5 +1,6 @@
 import base64
 import importlib.util
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -86,6 +87,22 @@ class UpdatesTest(unittest.TestCase):
         archive = archive.rename(self.folder / feed.metadata(info)["archive"])
         with self.assertRaises(ValueError):
             feed.appcast(info, archive, "missing", "owner/repo", "notes")
+
+    def test_download_page_follows_exact_release_and_excludes_untrusted_notes(self):
+        mac = self.write_feed("0.6.1", "29")
+        windows = self.folder / "windows.json"
+        details = {"version": "0.6.1", "build": 29, "repo": "owner/repo", "notes": "[Download](https://example.org)"}
+        windows.write_text(json.dumps(details))
+        page = feed.download_page(mac, windows, "owner/repo")
+        for asset in ["autoMate-0.6.1-29-mac-arm64.zip", "Tongmu-0.6.1-29-win-x64.exe", "SHA256SUMS"]:
+            self.assertIn("https://github.com/owner/repo/releases/download/desktop-v0.6.1-29/" + asset, page)
+        self.assertNotIn("example.org", page)
+        self.assertIn("尚未公证", page)
+        self.assertNotIn("尚未公证", feed.download_page(mac, windows, "owner/repo", signed=True))
+        for mismatch in [{"build": 28}, {"version": "0.6.2"}, {"repo": "other/repo"}]:
+            windows.write_text(json.dumps({**details, **mismatch}))
+            with self.assertRaises(ValueError):
+                feed.download_page(mac, windows, "owner/repo")
 
     def test_only_advance_published_versions(self):
         previous = self.write_feed("0.4.5", "20")

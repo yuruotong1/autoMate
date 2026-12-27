@@ -90,6 +90,44 @@ def appcast(info, archive, signature, repository, notes):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
 
+def download_page(appcast_file, windows_file, repository, signed=False):
+    """Link only to the pair of installers in this release, never the legacy server."""
+    require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository), "Invalid repository")
+    items = ET.parse(appcast_file).findall("channel/item")
+    require(len(items) == 1, "Expected one desktop update")
+    item = items[0]
+    data = metadata({"CFBundleVersion": item.findtext(f"{{{SPARKLE}}}version"),
+                     "CFBundleShortVersionString": item.findtext(f"{{{SPARKLE}}}shortVersionString")})
+    version, build, tag = data["version"], data["build"], data["tag"]
+    windows = json.loads(windows_file.read_text(encoding="utf-8"))
+    require((windows["repo"], windows["version"], windows["build"]) == (repository, version, int(build)),
+            "Windows and Mac releases must match")
+    base = f"https://github.com/{repository}/releases"
+    download = f"{base}/download/{tag}"
+    mac = f"{download}/{data['archive']}"
+    require(item.find("enclosure").get("url") == mac, "Wrong Mac download URL")
+    minimum = item.findtext(f"{{{SPARKLE}}}minimumSystemVersion")
+    require(re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", minimum), "Invalid minimum macOS version")
+    require(item.findtext(f"{{{SPARKLE}}}hardwareRequirements") == "arm64", "Unexpected architecture")
+    win = f"{download}/Tongmu-{version}-{build}-win-x64.exe"
+    warning = "" if signed else "这版 Mac 应用尚未公证，Windows 安装包暂无发布者证书。首次安装时，系统可能提示无法确认开发者。\n\n"
+    return f"""# 桐木 · 桌面试用版 {version}
+
+把测试记录拖进来，看看还缺哪些证据。把会议纪要贴进来，找出谁要在什么时间做什么。无需注册，材料在本机处理。
+
+| 选择设备 | 首次安装 |
+| --- | --- |
+| [下载 Mac 版]({mac}) | Apple 芯片，macOS {minimum} 或更高版本。解压后把「桐木」拖到「应用程序」。 |
+| [下载 Windows 版]({win}) | Windows x64。双击下载的安装包。 |
+
+{warning}第一次打开，切换示例的「原稿」和「修改稿」就能看到核对效果。也可以直接拖入 Word、PDF 或截图。
+
+已安装桐木的设备看到「有更新」后，点开确认即可升级。
+
+[第 {build} 版更新说明]({base}/tag/{tag}) · [文件校验值]({download}/SHA256SUMS)
+"""
+
+
 def check_newer(current, previous):
     def versions(path):
         channel = ET.parse(path).find("channel")
@@ -121,6 +159,10 @@ def main():
         feed.add_argument(f"--{name}", type=Path, required=True)
     feed.add_argument("--signature", required=True)
     feed.add_argument("--repository", required=True)
+    page = commands.add_parser("downloads")
+    page.add_argument("appcast", type=Path)
+    page.add_argument("windows", type=Path)
+    page.add_argument("repository")
     newer = commands.add_parser("newer")
     newer.add_argument("current", type=Path)
     newer.add_argument("previous", type=Path)
@@ -129,6 +171,9 @@ def main():
         configure(args.plist, os.environ)
     elif args.command == "metadata":
         print(json.dumps(metadata(plistlib.loads(args.plist.read_bytes()))))
+    elif args.command == "downloads":
+        print(download_page(args.appcast, args.windows, args.repository,
+                            os.getenv("DESKTOP_SIGNING") == "required"), end="")
     elif args.command == "newer":
         check_newer(args.current, args.previous)
     else:
