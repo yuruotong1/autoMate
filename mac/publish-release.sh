@@ -23,12 +23,21 @@ else
 fi
 tag=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).tag' "$out/release.json")
 archive=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).archive' "$out/release.json")
-gh release create "$tag" "$out/$archive" "$out/appcast.xml" "$out/SHA256SUMS" \
+assets=("$out/$archive" "$out/appcast.xml" "$out/SHA256SUMS")
+if [[ -f "$out/windows.json" ]]; then
+ win=$(node -p 'require("./windows/updates.cjs").installerName(JSON.parse(require("fs").readFileSync(process.argv[1])))' "$out/windows.json")
+ assets+=("$out/$win" "$out/windows.json")
+fi
+gh release create "$tag" "${assets[@]}" \
  --repo "$repository" --target "$(git rev-parse HEAD)" --draft --prerelease --latest=false \
  --title "桐木 ${tag#desktop-v} · 试用版" --notes-file "$out/release-notes.txt"
 # Confirm the uploaded archive is complete before it becomes an available update.
 gh release download "$tag" --repo "$repository" --pattern "$archive" --dir "$stage/assets"
 cmp "$out/$archive" "$stage/assets/$archive"
+if [[ -f "$out/windows.json" ]]; then
+ gh release download "$tag" --repo "$repository" --pattern "$win" --dir "$stage/assets"
+ cmp "$out/$win" "$stage/assets/$win"
+fi
 gh release edit "$tag" --repo "$repository" --draft=false --prerelease --latest=false
 
 # An isolated index keeps the source checkout intact and preserves any other feed files.
@@ -43,6 +52,10 @@ else
 fi
 blob=$(git hash-object -w "$out/appcast.xml")
 git update-index --add --cacheinfo "100644,$blob,appcast.xml"
+if [[ -f "$out/windows.json" ]]; then
+ win_blob=$(git hash-object -w "$out/windows.json")
+ git update-index --add --cacheinfo "100644,$win_blob,windows.json"
+fi
 tree=$(git write-tree)
 commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
  commit-tree "$tree" "$@" -m "Publish $tag")

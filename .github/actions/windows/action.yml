@@ -1,0 +1,27 @@
+name: Build and exercise Windows desktop
+description: Test, package and launch the actual x64 application
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - name: Build Windows installer
+      shell: pwsh
+      working-directory: windows
+      run: |
+        if ($env:AUTOMATE_VERSION) {
+          if ($env:AUTOMATE_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          npm pkg set "version=$env:AUTOMATE_VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+        npm ci --no-audit --no-fund
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        npm test
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        npm run dist
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $app = Resolve-Path 'dist/win-unpacked/Tongmu.exe'
+        $process = Start-Process -FilePath $app -ArgumentList '--smoke-test' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Desktop smoke test failed with $($process.ExitCode)" }
+        Write-Host 'PASS packaged application, Word, meeting table, drafts, offline OCR and PDF'

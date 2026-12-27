@@ -10,3 +10,6 @@ __pycache__/
 
 # Local exports may include personal documents.
 /outputs/
+
+/windows/generated/
+/windows/dist/

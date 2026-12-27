@@ -1,0 +1,53 @@
+{
+  "name": "tongmu-desktop",
+  "version": "0.6.0",
+  "private": true,
+  "description": "桐木 · 核对材料，跟进待办",
+  "main": "main.cjs",
+  "author": "autoMate",
+  "license": "MIT",
+  "scripts": {
+    "prepare": "node prepare.mjs",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs",
+    "dist": "node prepare.mjs && electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "fflate": "0.8.2",
+    "pdfjs-dist": "6.5.438",
+    "tesseract.js": "6.0.1",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@napi-rs/canvas": "1.2.1"
+  },
+  "build": {
+    "appId": "com.automate.tongmu",
+    "productName": "桐木",
+    "executableName": "Tongmu",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "updates.cjs",
+      "ui/**",
+      "generated/**",
+      "store.cjs"
+    ],
+    "win": {
+      "icon": "generated/icon.png",
+      "artifactName": "Tongmu-${version}-win-x64.${ext}",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "桐木"
+    }
+  }
+}
