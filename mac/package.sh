@@ -25,7 +25,11 @@ codesign --verify --deep --strict "$copy"
  export PATH=/usr/bin:/bin
  unset NODE_PATH NODE_OPTIONS
  "$copy/Contents/MacOS/Tongmu" --test-bridge
- printf '%s\n' '{"text":"检查测试记录"}' '{"text":"核对会议纪要"}' '{"text":"先别检查测试记录"}' |
+ if [[ -n "${EMBEDDED_ROUTER:-}" ]]; then
+  printf '%s\n' '{"text":"检查下回归验证的证据链完整吗"}' '{"text":"帮我确认每个会后任务都有截止日期"}' '{"text":"先别检查测试记录"}'
+ else
+  printf '%s\n' '{"text":"检查测试记录"}' '{"text":"核对会议纪要"}' '{"text":"先别检查测试记录"}'
+ fi |
   "$copy/Contents/MacOS/node" "$copy/Contents/Resources/assist/desktop.mjs" > responses.jsonl
  "$copy/Contents/MacOS/node" --input-type=module <<'JS'
 import {readFileSync,readdirSync} from 'node:fs'
@@ -33,6 +37,7 @@ import assert from 'node:assert/strict'
 assert.deepEqual(readdirSync('.').filter(p=>p!=='responses.jsonl'),['桐木.app'])
 const replies=readFileSync('responses.jsonl','utf8').trim().split('\n').map(x=>JSON.parse(x))
 assert.deepEqual(replies.map(r=>r.i??r.state),[0,1,'paused'])
+if(process.env.EMBEDDED_ROUTER)assert.deepEqual(replies.slice(0,2).map(r=>r.via),['bge','bge'])
 console.log('PASS unpacked workflows, no external Node or Python')
 JS
 )

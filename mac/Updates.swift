@@ -3,7 +3,7 @@ import Sparkle
 
 // Sparkle owns downloading, signature verification, replacement and relaunch.
 // A source build without a release key remains usable without starting a broken updater.
-final class AppUpdates:NSObject {
+@MainActor final class AppUpdates:NSObject {
     private let controller:SPUStandardUpdaterController?
     override init(){
         let key=Bundle.main.object(forInfoDictionaryKey:"SUPublicEDKey") as? String ?? ""
