@@ -68,7 +68,7 @@ struct Mini:View {
         }.accessibilityLabel(model.listening ? "结束语音对话":(hasText ? "发送":"连续语音对话"))
     }
     private var iconState:(badge:String?,label:String) {
-        if model.following {return ("eye.fill","正在跟随文档，点击查看核对结果")}
+        if model.following {return ("eye.fill","正在跟随窗口，右键可停止")}
         if model.listening {return ("mic.fill","语音输入中")}
         if model.observing {return ("eye.fill","正在看屏，点击查看指导")}
         if model.run != nil {return ("list.bullet","查看当前指导")}

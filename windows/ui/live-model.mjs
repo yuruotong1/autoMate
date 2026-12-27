@@ -4,7 +4,8 @@ export function sensitive(text){
   return /登录|密码|口令|验证码|解锁|password|signin|login|passcode|两步验证|二次验证|私钥|密钥|2fa/i.test(text.normalize('NFKC').replace(/\s/g,''))
 }
 
-function predict(model,line,scene){
+function predict(model,lines,index,scene){
+  const line=lines[index]
   const text=line.normalize('NFKC').replace(/[^\u3400-\u9fff0-9]/g,'')
   if(text.length>180 || /如何|教程|示例|模板|举例|是否|请勿|不要|比如|例如/.test(text))return
   const seen=new Set(),scores=model.classes.map(()=>0)
@@ -19,6 +20,8 @@ function predict(model,line,scene){
   const label=model.classes[k]
   if(!k || (scene && label.scene!==scene) || best<model.threshold*norm ||
      best-Math.max(...scores.filter((_,i)=>i!==k))<model.margin*norm)return
+  const context=lines.slice(Math.max(0,index-2),index+3).map(s=>s.normalize('NFKC').replace(/\s/g,''))
+  if(context.some(s=>new RegExp(label.nearby).test(s)))return
   if(new RegExp(label.require).test(text)&&!new RegExp(label.exclude).test(text))
     return {field:label.field,message:label.hint,scene:label.scene}
 }
@@ -30,8 +33,8 @@ export function advice(model,text,scene=''){
   const result=review({text:lines.join('\n'),scene,partial:true,title:'window.png'})
   const issue=result.issues.find(i=>i.line && lines[i.line-1]?.includes(i.field))
   if(issue)return {...issue,scene:result.scene.id}
-  for(const [i,line] of lines.entries()){
-    const hint=predict(model,line,scene||result.scene?.id)
+  for(const i of lines.keys()){
+    const hint=predict(model,lines,i,scene||result.scene?.id)
     if(hint)return {...hint,line:i+1}
   }
 }

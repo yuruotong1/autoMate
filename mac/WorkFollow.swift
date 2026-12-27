@@ -201,8 +201,9 @@ final class WorkFollow:ObservableObject {
         let panel=NSPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isOpaque=false;panel.backgroundColor = .clear;panel.level = .floating;panel.hidesOnDeactivate=false
         panel.collectionBehavior=[.transient,.ignoresCycle,.fullScreenAuxiliary]
-        panel.contentView=NSHostingView(rootView:FollowNote(name:name,hint:hint,open:{[weak self] in
-            self?.clearHint();self?.showWork?()
+        panel.contentView=NSHostingView(rootView:FollowNote(name:name,hint:hint,web:web,open:{[weak self] in
+            self?.clearHint()
+            if self?.web==false {self?.showWork?()}
         },close:{[weak self] in self?.clearHint()}))
         tip=panel;panel.orderFrontRegardless()
         let job=DispatchWorkItem{[weak self] in self?.clearHint()}
@@ -212,6 +213,7 @@ final class WorkFollow:ObservableObject {
 
 private struct FollowNote:View {
     let name:String,hint:String
+    let web:Bool
     let open:()->Void,close:()->Void
     var body:some View{
         HStack(alignment:.top,spacing:9){
@@ -220,7 +222,7 @@ private struct FollowNote:View {
                     Label(name,systemImage:"eye").font(.caption).foregroundStyle(.teal).lineLimit(1)
                     Text(hint).font(.system(size:14,weight:.medium)).lineLimit(2).multilineTextAlignment(.leading)
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-            }.help("查看核对依据或纠正归属")
+            }.help(web ? "收起提示":"查看核对依据或纠正归属")
             Button(action:close){Image(systemName:"xmark")}.accessibilityLabel("关闭提示")
         }.buttonStyle(.plain).padding(14).frame(width:304,height:90)
           .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))

@@ -55,8 +55,9 @@ function enablePicker(win,start,handle,smoke){
     }
     try{
       if(smoke)return finish(probe && {name:probe.getTitle()})
-      const own=win.getMediaSourceId()
-      const choices=(await windows()).filter(s=>s.id!==own && s.id.startsWith('window:') &&
+      // The last segment only identifies the capture implementation.
+      const own=win.getMediaSourceId().split(':')[1]
+      const choices=(await windows()).filter(s=>s.id.startsWith('window:') && s.id.split(':')[1]!==own &&
         s.name.trim() && !/密码|口令|验证码|登录|解锁|password|signin|login|passcode|2fa|私钥|密钥/i.test(s.name.replace(/\s/g,'')))
       menu=Menu.buildFromTemplate([
         {label:choices.length?'选择一个窗口 · 仅在本机识别':'没有可跟随的窗口',enabled:false},

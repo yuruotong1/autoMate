@@ -5,6 +5,8 @@ import {wordFile,readDocument} from './documents.mjs'
 export async function test(){
   const click=selector=>document.querySelector(selector).click()
   const expect=text=>{if(!document.body.textContent.includes(text))throw Error('Missing '+text)}
+  if(document.querySelector('#live').checkVisibility()||!document.querySelector('main').checkVisibility())
+    throw Error('Unexpected follow panel on launch')
   expect('2 项待核对')
   click('#after')
   expect('已核对 6 项')

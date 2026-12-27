@@ -104,7 +104,7 @@ function watch(current,model,end,failed){
       if(!await api.liveCheck())return end('已停止跟随窗口')
       if(current!==active||token!==revision)return
       next=now+3000
-      const scale=Math.min(1.4,2200/Math.max(video.videoWidth,video.videoHeight))
+      const scale=Math.min(video.videoWidth>1400?1:1.4,2200/Math.max(video.videoWidth,video.videoHeight))
       frame.width=video.videoWidth*scale;frame.height=video.videoHeight*scale
       frame.getContext('2d').drawImage(video,0,0,frame.width,frame.height)
       const {data:{text}}=await worker.recognize(frame)

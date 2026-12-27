@@ -89,7 +89,7 @@ func verifyScreen() throws {
     precondition(!forbidden.enabled && forbidden.denied)
     let page=WorkWindow(app:"com.apple.Safari",pid:1,id:2,title:"工作台",frame:.zero)
     func evaluate(_ text:String,scene:String?=nil)->WorkReport {
-        let lines=["工作台",text].map{ScreenLine(text:$0,rect:.zero)}
+        let lines=(["工作台"]+text.components(separatedBy:"\n")).map{ScreenLine(text:$0,rect:.zero)}
         return WorkSnapshot.inspect(page,lines:lines,center:center,binding:WorkBinding(project:nil,scene:scene)).report
     }
     for (text,field) in [("回归 验证 结果 正常","实际结果"),("请小周尽快提交复核材料","截止日期"),("抽取若干样品重复测量","验证设计")] {
@@ -100,6 +100,8 @@ func verifyScreen() throws {
     for text in ["回归验证结果正常，实测误差 0.2 ℃","抽取十份样品重复测量三次","请小周周五前尽快提交复核材料","测试记录","示例 回归验证结果正常","回归测试未通过"] {
         precondition(evaluate(text).issues.isEmpty,text)
     }
+    precondition(evaluate("回归验证结果正常\n实测偏差 0.2 mm").issues.isEmpty)
+    precondition(evaluate("请小周尽快提交复核材料\n截止日期：2027-01-02").issues.isEmpty)
     precondition(evaluate("回归验证结果正常",scene:"plan").issues.isEmpty)
     precondition(PageAdvice.sensitive("P a s s w o r d") && PageAdvice.sensitive("验 证 码"))
     var selectedPage:WorkWindow?=page

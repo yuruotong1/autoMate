@@ -4,7 +4,7 @@ import Foundation
 // ship with the app. Screen text never becomes training data.
 struct PageAdvice:Decodable {
     struct Label:Decodable {
-        let scene:String,field:String,hint:String,require:String,exclude:String
+        let scene:String,field:String,hint:String,require:String,exclude:String,nearby:String
     }
     let classes:[Label],weights:[String:[Double]]
     let threshold:Double,margin:Double
@@ -46,6 +46,8 @@ struct PageAdvice:Decodable {
         guard !report.reference,report.issues.isEmpty else{return}
         for (offset,line) in lines.prefix(120).enumerated() {
             guard let label=predict(line.text) else{continue}
+            let context=lines[max(0,offset-2)..<min(lines.count,offset+3)]
+            if context.contains(where:{WorkReview.clean($0.text).range(of:label.nearby,options:.regularExpression) != nil}) {continue}
             let matches=scenes.filter { scene in
                 (report.sceneID.isEmpty || scene.id==report.sceneID) &&
                 scene.checks.contains{$0.label==label.field}

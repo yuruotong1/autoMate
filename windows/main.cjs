@@ -149,7 +149,7 @@ app.whenReady().then(async()=>{
     const probe=new BrowserWindow({width:860,height:380,show:false,webPreferences:{sandbox:true,backgroundThrottling:false}})
     // Keep the test independent of the runner's installed CJK fonts.
     const image=fs.readFileSync(path.join(__dirname,'ui/live-probe.png')).toString('base64')
-    await probe.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<title>Test page</title><body style="font:44px sans-serif;padding:40px"><img src="data:image/png;base64,'+image+'"></body>'))
+    await probe.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<title>Test page</title><body style="font:32px sans-serif;padding:20px"><img src="data:image/png;base64,'+image+'"></body>'))
     probe.showInactive()
     setProbe(probe)
     const run=script=>win.webContents.executeJavaScript(script,true)
