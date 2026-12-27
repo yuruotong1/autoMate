@@ -57,6 +57,26 @@ test('Update binds release, repo, digest and notes and cleans failed downloads',
   const bytes=Buffer.from('MZ-test')
   const m={repo:config.repo,version:'0.6.0',build:29,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),notes:'更新'}
   m.signature=sign(null,updates.payload(m),privateKey).toString('base64')
+  for(const networkFailure of [false,true]){
+    let calls=0
+    const available=await updates.check(config,async(url,options)=>{
+      if(++calls===1){
+        if(networkFailure)throw Error('offline')
+        return new Response('',{status:503})
+      }
+      assert.equal(options.headers.Accept,'application/vnd.github.raw+json')
+      assert.equal(url,'https://api.github.com/repos/test/repo/contents/windows.json?ref=desktop-updates')
+      return Response.json(m)
+    })
+    assert.deepEqual(available,m)
+    assert.equal(calls,2)
+  }
+  let calls=0
+  await assert.rejects(updates.check(config,async()=>{
+    calls++
+    return Response.json({...m,notes:'invalid'})
+  }),/签名/)
+  assert.equal(calls,1)
   for(const changes of [{build:30},{repo:'other/repo'},{notes:'bad'},{size:2},{sha256:'0'.repeat(64)}])
     assert.throws(()=>updates.validate({...m,...changes},config))
   assert.equal(updates.validate(m,{...config,build:29}),null)
@@ -65,11 +85,24 @@ test('Update binds release, repo, digest and notes and cleans failed downloads',
     await assert.rejects(updates.download(m,config,dir,async()=>new Response(bad)))
     assert.deepEqual(readdirSync(dir),[])
   }
+  for(const partial of [false,true]){
+    for(let i=0;i<12;i++){
+      async function* interrupted(){
+        if(partial)yield bytes.subarray(0,3)
+        assert.equal(readdirSync(dir).some(f=>f.endsWith('.exe')),false)
+        throw Error('interrupted')
+      }
+      await assert.rejects(updates.download(m,config,dir,async()=>({ok:true,body:interrupted()})),/interrupted/)
+      assert.deepEqual(readdirSync(dir),[])
+    }
+  }
   const file=await updates.download(m,config,dir,async url=>{
     assert.equal(url,'https://github.com/test/repo/releases/download/desktop-v0.6.0-29/Tongmu-0.6.0-29-win-x64.exe')
     return new Response(bytes)
   })
   assert.deepEqual(readFileSync(file),bytes)
+  assert.equal(readdirSync(dir).length,1)
+  assert.match(file,/\.exe$/)
 })
 
 test('Word sections retain evidence lines, decimals and four-cell project rows',()=>{

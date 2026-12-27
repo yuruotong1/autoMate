@@ -1,8 +1,6 @@
 const {createPublicKey,verify,createHash,randomUUID}=require('node:crypto')
 const {join}=require('node:path')
-const {createWriteStream}=require('node:fs')
-const {mkdir,rm}=require('node:fs/promises')
-const {pipeline}=require('node:stream/promises')
+const {mkdir,open,rename,rm}=require('node:fs/promises')
 
 const maxSize=350*1024*1024
 function payload(m){
@@ -27,9 +25,20 @@ function validate(manifest,config){
   }
   return m
 }
-async function check(config){
-  const response=await fetch('https://raw.githubusercontent.com/'+config.repo+'/desktop-updates/windows.json',
-    {signal:AbortSignal.timeout(15000),redirect:'error',cache:'no-store'})
+async function check(config,request=fetch){
+  // Some corporate networks allow GitHub's API but not its raw file host.
+  // Both routes point at the same signed manifest. Never retry a bad signature.
+  const options={redirect:'error',cache:'no-store',credentials:'omit'}
+  let response
+  try{
+    response=await request('https://raw.githubusercontent.com/'+config.repo+'/desktop-updates/windows.json',
+      {...options,signal:AbortSignal.timeout(10000)})
+  }catch{}
+  if(!response?.ok){
+    await response?.body?.cancel()
+    response=await request('https://api.github.com/repos/'+config.repo+'/contents/windows.json?ref=desktop-updates',
+      {...options,signal:AbortSignal.timeout(10000),headers:{Accept:'application/vnd.github.raw+json'}})
+  }
   if(!response.ok)throw Error('无法读取更新列表')
   const chunks=[]
   let size=0
@@ -49,20 +58,29 @@ async function download(manifest,config,dir,request=fetch){
   const hash=createHash('sha256')
   await mkdir(dir,{recursive:true})
   const target=join(dir,randomUUID()+'.exe')
+  const partial=target+'.part'
+  // Opening the stream lazily can race cleanup when the first chunk is
+  // oversized or the network fails before the file descriptor is ready.
+  const handle=await open(partial,'wx',0o600)
+  let size=0
+  async function* chunks(){
+    for await(const chunk of response.body){
+      size+=chunk.length
+      if(size>m.size)throw Error('安装包大小异常')
+      hash.update(chunk)
+      yield chunk
+    }
+  }
   try{
-    let size=0
-    await pipeline(response.body,async function*(stream){
-      for await(const chunk of stream){
-        size+=chunk.length
-        if(size>m.size)throw Error('安装包大小异常')
-        hash.update(chunk)
-        yield chunk
-      }
-    },createWriteStream(target,{flags:'wx',mode:0o700}))
-    if(size!==m.size || hash.digest('hex')!==m.sha256)throw Error('安装包校验失败')
+    try{
+      await handle.writeFile(chunks())
+      if(size!==m.size || hash.digest('hex')!==m.sha256)throw Error('安装包校验失败')
+      await handle.sync()
+    }finally{await handle.close()}
+    await rename(partial,target)
     return target
   }catch(error){
-    await rm(target,{force:true})
+    await rm(partial,{force:true})
     throw error
   }
 }
