@@ -9,7 +9,8 @@ final class Desk:NSObject,NSApplicationDelegate{
     var status:NSStatusItem!
     var key:HotKey?
     let model=Assistant()
-    let updates=AppUpdates()
+    // Desk is created by the synchronous AppKit entry point on the main thread.
+    let updates=MainActor.assumeIsolated {AppUpdates()}
     var draft=Skill(),msg="",dirty=false
     var sizing:AnyCancellable?
     var installed=false
@@ -170,7 +171,7 @@ final class Desk:NSObject,NSApplicationDelegate{
         if !tray && !model.compact {add("收起",#selector(foldPanel))}
         if tray {add(panel.isVisible ? "隐藏助手":"显示助手",#selector(visibility))}
         menu.addItem(.separator())
-        updates.addItems(to:menu)
+        MainActor.assumeIsolated {updates.addItems(to:menu)}
         menu.addItem(.separator())
         add("退出桐木",#selector(NSApplication.terminate(_:)))
         menu.items.last?.target=NSApp
@@ -212,7 +213,7 @@ final class Desk:NSObject,NSApplicationDelegate{
 if CommandLine.arguments.contains("--test-updater"){
     let application=NSApplication.shared
     application.setActivationPolicy(.accessory)
-    AppUpdates().testReleaseConfiguration()
+    MainActor.assumeIsolated {AppUpdates().testReleaseConfiguration()}
     exit(0)
 }
 if CommandLine.arguments.contains("--test-voice"){
