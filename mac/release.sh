@@ -9,7 +9,6 @@ unset NODE_OPTIONS NODE_PATH EMBEDDED_ROUTER LITERT_LIB
 action=${1:---check}
 mode=beta
 identity=-
-timestamp=--timestamp=none
 case "$action" in
     --beta) ;;
     --check|--notarize)
@@ -29,7 +28,6 @@ if len(matches)!=1: raise SystemExit("Multiple identities. Select one via TONGMU
 print(*matches[0])')
         export TONGMU_TEAM_ID=${identity##* }
         identity=${identity%% *}
-        timestamp=--timestamp
         : "${TONGMU_NOTARY_PROFILE:?Set the name of an existing notarytool keychain profile}"
         echo "PASS local distribution prerequisites (notary credentials not tested)"
         if [[ "$action" == --check ]]; then exit 0; fi
@@ -86,12 +84,7 @@ trial=$(sed -n 's/^PASS \(.*\/verified\.[^/]*\)$/\1/p' "$stage/tryout.log")
 [[ "$trial" == "$stage/src/assist/.build/verified."?????? && -f "$trial/桐木试用材料.zip" ]]
 app="$stage/桐木.app"
 bash mac/build.sh "$app"
-# Sign inside out. Never grant the main app the helper's JIT exception.
-codesign --force --sign "$identity" "$timestamp" --options runtime --identifier local.tongmu.mini.node \
-    --entitlements mac/distribution/allow-jit.plist "$app/Contents/MacOS/node"
-codesign --force --sign "$identity" "$timestamp" --options runtime \
-    --entitlements mac/distribution/audio-input.plist "$app"
-bash mac/distribution/verify.sh "$mode" "$app"
+bash mac/distribution/sign-app.sh "$app" "$identity"
 node mac/check-bundle.mjs "$app"
 
 notarize() {

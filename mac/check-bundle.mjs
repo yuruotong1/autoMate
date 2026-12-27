@@ -1,4 +1,4 @@
-import {readdirSync,readFileSync,lstatSync,existsSync} from 'node:fs'
+import {readdirSync,readFileSync,lstatSync,realpathSync,readlinkSync,existsSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import assert from 'node:assert/strict'
@@ -28,7 +28,11 @@ assert.equal(existsSync(join(res,'assist/router')),false)
 for(const path of readdirSync(root,{recursive:true})){
   const file=join(root,path)
   const stat=lstatSync(file)
-  assert.ok(!stat.isSymbolicLink(),path)
+  if(stat.isSymbolicLink()){
+    const framework=join(root,'Frameworks/Sparkle.framework/')
+    assert.ok(file.startsWith(framework) && !readlinkSync(file).startsWith('/') &&
+      (realpathSync(file)+'/').startsWith(join(realpathSync(framework),'Versions/B/')),path)
+  }
   assert.doesNotMatch(path,/(?:^|\/)(?:\.env|\.git|\.DS_Store|outputs|records\.json(?:\.[^/]+)?|\.write-[^/]+|[^/]+\.(?:litertlm|onnx|gguf|sqlite|pem|p12))$/i)
   if(stat.isFile())assert.ok(!readFileSync(file).includes(Buffer.from(homedir()+'/')),'Personal path in '+path)
 }

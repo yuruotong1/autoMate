@@ -1,5 +1,12 @@
 name: Build and exercise Windows desktop
 description: Test, package and launch the actual x64 application
+inputs:
+  certificate:
+    description: Base64 Windows PFX for signed distributions
+    required: false
+  password:
+    description: Password for the signing identity
+    required: false
 runs:
   using: composite
   steps:
@@ -19,21 +26,63 @@ runs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         npm test
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        npm run dist
+    - name: Package and verify publisher
+      shell: pwsh
+      working-directory: windows
+      env:
+        CSC_LINK: ${{ inputs.certificate }}
+        CSC_KEY_PASSWORD: ${{ inputs.password }}
+      run: |
+        if ($env:DESKTOP_SIGNING -eq 'required') {
+          if (!$env:CSC_LINK -or !$env:CSC_KEY_PASSWORD) { throw 'Missing Windows signing identity' }
+          npm run dist -- --config.forceCodeSigning=true
+        } else {
+          Remove-Item Env:CSC_LINK,Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          npm run dist
+        }
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ($env:DESKTOP_SIGNING -eq 'required') {
+          $installer = Get-Item 'dist/Tongmu-*-win-x64.exe'
+          $signatures = @($installer.FullName, 'dist/win-unpacked/Tongmu.exe') | ForEach-Object { Get-AuthenticodeSignature -FilePath $_ }
+          if ($signatures.Count -ne 2) { throw 'Both installer and executable signatures are required' }
+          foreach ($sig in $signatures) {
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -ne $signatures[0].SignerCertificate.Thumbprint) {
+              throw 'Missing, untrusted, untimestamped or mismatched Windows signatures'
+            }
+          }
+        }
     - name: Install for the current user and run desktop tests
       shell: pwsh
       working-directory: windows
       run: |
         $installer = Get-Item 'dist/Tongmu-*-win-x64.exe'
         $target = Join-Path $env:RUNNER_TEMP 'TongmuTest'
-        $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S',"/D=$target" -Wait -PassThru
-        if ($setup.ExitCode -ne 0) { throw "Installer failed with $($setup.ExitCode)" }
-        $app = Join-Path $target 'Tongmu.exe'
-        if (!(Test-Path $app)) {
-          $app = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Tongmu.exe' | Select-Object -First 1).FullName
+        $profileDir = Join-Path $env:RUNNER_TEMP 'TongmuProfile'
+        function Install-TongmuTestBuild([string]$SetupFile, [switch]$Upgrade) {
+          $params = @('/S')
+          if ($Upgrade) { $params += '--updated' }
+          $params += "/D=$target"
+          $setup = Start-Process -FilePath $SetupFile -ArgumentList $params -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer failed with $($setup.ExitCode)" }
+          $appPath = Join-Path $target 'Tongmu.exe'
+          if (!(Test-Path $appPath)) {
+            $appPath = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Tongmu.exe' | Select-Object -First 1).FullName
+          }
+          if (!$appPath) { throw 'Cannot find installed application' }
+          return $appPath
         }
-        if (!$app) { throw "Cannot find the installed application" }
+        $old = Join-Path $env:RUNNER_TEMP 'Tongmu-0.6.0-28.exe'
+        curl.exe -fsSL --retry 3 -o $old 'https://github.com/yuruotong1/autoMate/releases/download/desktop-v0.6.0-28/Tongmu-0.6.0-28-win-x64.exe'
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '3e6fea62007edb8d3b70eebbc99b6f6d418bfef8eb0e345fb23589984fa0072b') { throw 'Previous installer digest mismatch' }
+        $previous = Install-TongmuTestBuild $old
+        node tests/upgrade.mjs seed $previous $profileDir
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $app = Install-TongmuTestBuild $installer.FullName -Upgrade
+        if ($previous -ne $app) { throw 'Upgrade moved the application' }
+        if ((Get-FileHash $app).Hash -ne (Get-FileHash 'dist/win-unpacked/Tongmu.exe').Hash) { throw 'Installer did not replace the previous binary' }
+        node tests/upgrade.mjs verify $app $profileDir
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $process = Start-Process -FilePath $app -ArgumentList '--smoke-test' -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\test.log" -RedirectStandardError "$env:RUNNER_TEMP\error.log"
         if (!$process.WaitForExit(120000)) { $process.Kill(); throw 'Desktop smoke test timed out' }
         Get-Content "$env:RUNNER_TEMP\test.log","$env:RUNNER_TEMP\error.log"

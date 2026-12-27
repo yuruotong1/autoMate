@@ -64,10 +64,17 @@ textarea{width:100%;min-height:300px;height:calc(100vh - 250px);resize:vertical;
 dialog{width:420px;color:var(--text);background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:28px;box-shadow:0 16px 60px #0002}
 dialog::backdrop{background:#13241a36}
 dialog p,dialog label{display:block;margin:16px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-dialog form{text-align:right}
+dialog[open]{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px}
+dialog #detail{display:contents}
+dialog #detail>:not(button){flex-basis:100%;min-width:0}
+dialog #detail>button.primary{order:2}
+dialog form{margin-left:auto}
+dialog label+label{margin-top:0}
 dialog input:not([type=checkbox]){width:100%;margin-top:4px}
 #message{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--paper);padding:10px 19px;border-radius:12px;max-width:80vw;overflow-wrap:anywhere}
 #drop{position:fixed;inset:14px;background:var(--tint);color:var(--accent);font-size:24px;text-align:center;line-height:90vh;border:2px dashed;border-radius:15px;pointer-events:none}
 @media(max-width:900px){body{grid-template-columns:168px 1fr}header{padding:0 22px}#content{padding-inline:22px}.card{padding:16px}}
 
 @media(max-height:660px){.hero{padding:12px 0 24px;gap:6px}.hero svg{width:42px}.sample .item{min-height:56px;padding:6px 0}.sample hr{margin:10px 0}}
+#schedule{margin-bottom:20px}#schedule[open] summary{color:var(--dim)}
+#undo{position:fixed;bottom:24px;right:26px;border:1px solid var(--line);box-shadow:0 3px 18px #0001;padding:9px 14px;border-radius:14px;background:var(--paper)}#undo button{margin-left:14px;color:var(--accent)}#undo:not([hidden])+#message{bottom:102px}\n
