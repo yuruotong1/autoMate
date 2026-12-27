@@ -40,25 +40,22 @@ private final class AudioFeed {
     }
 }
 
-final class Voice:NSObject, AVSpeechSynthesizerDelegate {
+final class Voice {
     private var microphone:Microphone?
     private var monitor:Timer?
     var meter:((Float,String)->Void)?
     private var signalSince:Double?
     private var warned=false
-    private var speaker:AVSpeechSynthesizer?
     private var sample:AVSpeechSynthesizer?
-    private var probe:AVSpeechSynthesizer?
+    private var testingMicrophone=false
     private var recognizer:SFSpeechRecognizer?
     private var task:SFSpeechRecognitionTask?
     private var nextRequest:SFSpeechAudioBufferRecognitionRequest?
     private var finalWait:DispatchWorkItem?
     private var token=0,turn=0
     private var feed=AudioFeed()
-    private var draft="",spoken=""
-    private var echoUntil=0.0
+    private var draft=""
     private var silence:DispatchWorkItem?,idle:DispatchWorkItem?
-    private var canSpeak=false
     var preparing:((String)->Void)?
     var partial:((String)->Void)?
     var submit:((String)->Void)?
@@ -72,14 +69,13 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
         token+=1;turn+=1
         idle?.cancel();silence?.cancel();idle=nil;silence=nil
         finalWait?.cancel();finalWait=nil;nextRequest=nil
-        speaker?.stopSpeaking(at:.immediate);speaker=nil
         sample?.stopSpeaking(at:.immediate);sample=nil
-        probe?.stopSpeaking(at:.immediate);probe=nil
+        testingMicrophone=false
         monitor?.invalidate();monitor=nil
         microphone?.stop();microphone=nil;feed.replace(nil)
         feed=AudioFeed();signalSince=nil;warned=false
         task?.cancel();task=nil;recognizer=nil
-        draft="";spoken="";echoUntil=0;canSpeak=false
+        draft=""
     }
     private func finish(_ message:String){stop();ended?(message)}
     private func armIdle(){
@@ -88,25 +84,9 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
         idle=work
         DispatchQueue.main.asyncAfter(deadline:.now()+120,execute:work)
     }
-    func speak(_ text:String){
-        guard canSpeak,microphone != nil,!text.isEmpty,
-              let voice=AVSpeechSynthesisVoice(language:"zh-CN") else{return}
-        let phrase=AVSpeechUtterance(string:String(text.prefix(160)))
-        phrase.voice=voice
-        if speaker==nil {speaker=AVSpeechSynthesizer();speaker?.delegate=self}
-        speaker?.stopSpeaking(at:.immediate)
-        spoken=clean(phrase.speechString)
-        echoUntil=now+1
-        speaker?.speak(phrase)
-    }
-    func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){
-        DispatchQueue.main.async { [weak self] in
-            guard let self,self.speaker === synthesizer else{return}
-            self.echoUntil=self.now+0.8
-        }
-    }
-    func begin(started:@escaping(Bool)->Void){
-        stop();let key=token
+    func begin(testing:Bool=false,started:@escaping()->Void){
+        stop();testingMicrophone=testing
+        let key=token
         func pending(_ label:String){
             preparing?(label)
             DispatchQueue.main.asyncAfter(deadline:.now()+20){[weak self] in
@@ -179,24 +159,18 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
             self.finish("语音自检未收到识别结果")
         }
     }
-    // Optional acoustic test. Only submit the fixed question when both operands
-    // were heard. Never expose unrelated room audio or change output volume.
+    // Show a prompt instead of playing audio. Only submit the test calculation.
     func testMicrophone(){
-        begin{[weak self] _ in
-            guard let self,let reader=AVSpeechSynthesisVoice(language:"zh-CN") else{return}
+        begin(testing:true){[weak self] in
+            guard let self else{return}
             let key=self.token
-            let synth=AVSpeechSynthesizer()
-            self.probe=synth
-            let prompt=AVSpeechUtterance(string:"请问三加五等于多少")
-            prompt.voice=reader;prompt.rate=0.43;prompt.volume=0.65
-            synth.speak(prompt)
             DispatchQueue.main.asyncAfter(deadline:.now()+9){
                 guard self.token==key else{return}
-                self.finish(self.feed.levels.signal==0 ? "麦克风没收到测试声，请检查输入和外放":"有声音，但没识别出测试句")
+                self.finish(self.feed.levels.signal==0 ? "麦克风没收到声音，请检查输入":"有声音，但没识别出测试句")
             }
         }
     }
-    private func openInput(started:@escaping(Bool)->Void){
+    private func openInput(started:@escaping()->Void){
         let key=token
         preparing?("正在连接麦克风…")
         guard let r=SFSpeechRecognizer(locale:Locale(identifier:"zh-CN")),r.supportsOnDeviceRecognition,r.isAvailable else{self.finish("本机中文语音识别暂不可用");return}
@@ -208,7 +182,6 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
             }
         })
         self.microphone=mic;recognizer=r
-        canSpeak=AVSpeechSynthesisVoice(language:"zh-CN") != nil
         listen()
         let start=now
         var notified=false
@@ -219,12 +192,12 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
             let level=feed.levels,t=self.now
             if t-max(start,level.frame)>4 {self.finish("没收到音频，请检查系统输入设备");return}
             guard level.frame>0 else{return}
-            if !notified {started(self.canSpeak);notified=true}
+            if !notified {started();notified=true}
             let audible=t-level.signal<0.4
             let quietFor=t-max(start,level.signal)
             let hint:String
-            if self.speaker?.isSpeaking==true {
-                self.signalSince=nil;hint="正在回答，可打断"
+            if self.testingMicrophone {
+                hint="请说「三加五等于几」"
             }else if !self.draft.isEmpty {
                 self.signalSince=nil;hint="正在识别…"
             }else if audible || self.signalSince != nil {
@@ -276,14 +249,10 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
     func hear(_ text:String){
         let words=clean(text)
         guard !words.isEmpty,text != draft else{return}
-        let playing=speaker?.isSpeaking==true
-        if playing {echoUntil=now+0.9}
-        if (playing || now<echoUntil) && spoken.contains(words){return}
-        if playing {speaker?.stopSpeaking(at:.immediate)}
         signalSince=nil;warned=false
         armIdle()
         draft=text
-        if probe==nil {partial?(text)}
+        if !testingMicrophone {partial?(text)}
         silence?.cancel()
         if nextRequest==nil {settle(by:now+2.2,after:0.85)}
     }
@@ -318,12 +287,12 @@ final class Voice:NSObject, AVSpeechSynthesizerDelegate {
         if ["停止监听","停止语音","结束对话","退出语音","停止对话"].contains(clean(text)){
             finish("语音已停止");return
         }
-        if probe != nil {
+        if testingMicrophone {
             guard text.range(of:"[三3]\\s*[加＋+]\\s*[五5]",options:.regularExpression) != nil else{
                 listen();return
             }
             stop()
-            submit?(text)
+            submit?("三加五等于几")
             ended?("麦克风已识别测试算式")
         }else if sample != nil {
             if text.isEmpty {finish("语音自检未识别到文字");return}

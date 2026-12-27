@@ -4,11 +4,11 @@ private let green=Color(red:0.05,green:0.46,blue:0.35)
 
 extension Assistant {
     var miniSize:NSSize {
+        if run != nil {return RunPanel.size}
         if compact {return listening ? NSSize(width:92,height:70):NSSize(width:38,height:38)}
-        let detailHeight:CGFloat = item == nil ? 0 : (details ? 150:35)
+        let detailHeight:CGFloat = item == nil ? 0:35
         return NSSize(width:240,height:36 + detailHeight + (notice.isEmpty ? 0:28))
     }
-    func dismissResult(){endFollow();clearChat();reset();input=""}
 }
 
 // Original autoMate artwork, shared with the application and menu bar.
@@ -54,7 +54,7 @@ struct Mini:View {
             Image(systemName:model.observing ? "eye.fill":"ellipsis")
                 .frame(width:24,height:28).contentShape(Rectangle())
         }.foregroundStyle(model.observing ? green:Color.black).font(.system(size:14,weight:.bold))
-         .accessibilityLabel("技能菜单").help("技能、截图与窗口检查")
+         .accessibilityLabel("技能菜单").help("选择技能，跟着提示操作")
     }
     private var voiceButton:some View {
         Button{
@@ -93,7 +93,7 @@ struct Mini:View {
                     }.accessibilityLabel("麦克风音量 \(model.inputLevel) / 5")
                 }
             }
-            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : "说话或输入"
+            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : "输入任务或选技能"
             TextField("",text:Binding(get:{model.input},set:{model.editText($0)}),
                       prompt:Text(hint).foregroundColor(model.listening ? green:.black.opacity(0.5)))
                 .accessibilityLabel("输入任务").font(.system(size:14,weight:.medium))
@@ -120,33 +120,12 @@ struct Mini:View {
         }.padding(.leading,14).padding(.trailing,6).frame(height:36)
     }
     private func result(_ s:Step,_ f:Skill)->some View{
-        VStack(alignment:.leading,spacing:0){
-            HStack(spacing:5){
-                Button{model.details.toggle()}label:{
-                    HStack(spacing:5){
-                        Text("\(model.step+1)/\(f.steps.count)").font(.system(size:10,weight:.semibold).monospacedDigit()).foregroundStyle(mint)
-                        Text(model.issue.isEmpty ? s.name:"核对"+model.issue).font(.system(size:12,weight:.medium)).lineLimit(1)
-                        Image(systemName:model.details ? "chevron.up":"chevron.down").font(.system(size:9)).foregroundStyle(.secondary)
-                    }
-                }.help("查看步骤说明")
-                Spacer(minLength:2)
-                Button(model.step+1==f.steps.count ? "完成":"下一步"){
-                    if model.step+1==f.steps.count {model.dismissResult();model.fold?()}else{model.next()}
-                }.font(.system(size:11,weight:.semibold)).foregroundStyle(mint)
-            }.frame(height:32)
-            if model.details {
-                VStack(alignment:.leading,spacing:5){
-                    Text(f.name).font(.caption).foregroundStyle(mint).lineLimit(1)
-                    ScrollView{Text([s.instruction,model.note].filter{!$0.isEmpty}.joined(separator:" ")).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).font(.system(size:12))}
-                    HStack{
-                        if !s.files.isEmpty{Button("附件"){NSWorkspace.shared.activateFileViewerSelecting(s.files.map{URL(fileURLWithPath:$0)})}}
-                        if !s.action.isEmpty{Button("Quicker"){model.quicker()}}
-                        Spacer()
-                        Button("清空"){model.dismissResult()}
-                    }.font(.caption).foregroundStyle(mint)
-                }.padding(.bottom,10).frame(height:115)
-            }
-        }.padding(.horizontal,13).padding(.bottom,3)
+        HStack(spacing:6){
+            Text(model.issue.isEmpty ? f.name:"请核对"+model.issue)
+                .font(.system(size:12)).lineLimit(1).help(s.plainText)
+            Spacer(minLength:0)
+            Button(f.isWriting ? "开始写作":"开始指导"){model.launch(f)}.foregroundStyle(green).font(.system(size:12,weight:.medium))
+        }.padding(.horizontal,14).frame(height:35)
     }
     @ViewBuilder private var expanded:some View {
         VStack(spacing:0){
@@ -164,11 +143,15 @@ struct Mini:View {
         .clipShape(RoundedRectangle(cornerRadius:18,style:.continuous))
     }
     var body:some View {
-        Group{if model.compact {idle}else{expanded}}
+        Group{
+            if let run=model.run {
+                RunPanel(run:run,stop:{model.stopRun()},paste:{model.pastePicture()})
+            }else if model.compact {idle}else{expanded}
+        }
             .frame(width:model.miniSize.width,height:model.miniSize.height)
             .buttonStyle(.plain).tint(mint).environment(\.colorScheme,.light)
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)){n in
-                if n.object is FloatPanel && !model.compact && !model.listening {focus=true}
+                if n.object is FloatPanel && !model.compact && model.run==nil && !model.listening {focus=true}
             }
     }
 }
@@ -178,6 +161,7 @@ private struct StepDrag {
     let offset:CGFloat
 }
 struct LibraryView:View {
+    @StateObject private var ai=SkillQuestion()
     @GestureState private var drag:StepDrag?
     private func slot(_ y:CGFloat)->Int{
         draft.steps.firstIndex{(model.stepRects[$0.id]?.midY ?? .infinity) > y} ?? draft.steps.count
@@ -201,10 +185,14 @@ struct LibraryView:View {
             model.hoverGap=nil;model.openStep=added
             DispatchQueue.main.async{proxy.scrollTo(added)}
         }label:{
-            Image(systemName:hover ? "plus.circle.fill":"arrow.down")
+            HStack(spacing:10){
+                Rectangle().fill(.quaternary).frame(height:1)
+                Image(systemName:hover ? "plus.circle.fill":"arrow.down")
                 .font(.system(size:hover ? 20:17,weight:.medium))
                 .foregroundStyle(hover || active ? green:Color.secondary)
-                .frame(width:54,height:36).contentShape(Rectangle())
+                .frame(width:28,height:28)
+                Rectangle().fill(.quaternary).frame(height:1)
+            }.contentShape(Rectangle())
         }.buttonStyle(.plain)
          .onHover{on in
              if on {model.hoverGap=id}else if model.hoverGap==id {model.hoverGap=nil}
@@ -212,53 +200,37 @@ struct LibraryView:View {
          .accessibilityLabel("在步骤 \(index+1) 后插入步骤").help("点击在这里插入一步")
     }
     @ObservedObject var model:Assistant
+    @ObservedObject var book:SkillBook
     @Binding var draft:Skill
-    @Binding var msg:String
-    @Binding var dirty:Bool
-    private var existing:Skill? {model.skills.first{$0.id==draft.id}}
-    private var ready:Bool {!draft.prepared().steps.isEmpty && !draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
-    func choose(_ s:Skill){
-        guard s.id != draft.id else{return}
-        if dirty{
-            let prompt=NSAlert();prompt.messageText="放弃未保存的改动？"
-            prompt.addButton(withTitle:"取消");prompt.addButton(withTitle:"放弃改动")
-            if prompt.runModal() != .alertSecondButtonReturn{return}
-        }
-        model.openStep=nil;model.hoverGap=nil;draft=s;dirty=false;msg=""
-        StepClipboard.shared.clean()
-    }
-    func save(){
-        let candidate=draft.prepared()
-        guard ready,!model.savingSkill else{return}
-        guard !model.skills.contains(where:{$0.name==candidate.name && $0.id != candidate.id}) else{msg="技能名已存在";return}
-        let previous=existing
-        model.savingSkill=true;msg="正在保存…"
-        Task {
-            do {
-                let saved=try await Task.detached(priority:.userInitiated){
-                    let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-                    return try candidate.importingFiles(previous:previous,root:support.appendingPathComponent("桐木/Attachments"))
-                }.value
-                model.save(saved);model.openStep=nil;draft=saved;dirty=false;msg="已保存";StepClipboard.shared.clean()
-            }catch{msg="附件未保存，请重新选择"}
-            model.savingSkill=false
-        }
-    }
+    private var existing:Skill? {model.pages.first{$0.id==draft.id}}
+    private var ready:Bool {book.ready}
+    private func choose(_ s:Skill){book.choose(s)}
     private var sidebar:some View {
         VStack(alignment:.leading,spacing:14){
             HStack {
                 Text("技能库").font(.system(size:15,weight:.semibold))
                 Spacer()
-                Button{choose(.fresh(model.skills))}label:{
+                Button{book.pickPackage()}label:{
+                    Image(systemName:"square.and.arrow.down").frame(width:22,height:24)
+                }.buttonStyle(.plain).help("导入本地技能 JSON").accessibilityLabel("导入技能")
+                Button{if book.flush(){choose(.fresh(model.pages))}}label:{
                     Image(systemName:"plus").frame(width:24,height:24)
                 }.buttonStyle(.plain).help("新建技能").accessibilityLabel("新建技能")
             }.padding(.horizontal,7)
             ScrollView {
                 VStack(spacing:4){
-                    ForEach(model.skills){s in row(s)}
+                    ForEach(model.pages){s in row(s)}
                     if existing==nil {row(draft)}
                 }
             }
+            VStack(alignment:.leading,spacing:9){
+                Label("第一次使用",systemImage:"graduationcap").font(.system(size:13,weight:.semibold))
+                Text("先打开要操作的页面，再选技能。桐木会逐步提示，你来操作。")
+                    .font(.system(size:12)).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Button("跟着红圈练习 →"){
+                    if book.flush(){ai.clear();model.launch(PracticeForm.skill,practice:PracticeForm())}
+                }.buttonStyle(.plain).foregroundStyle(green).font(.system(size:12,weight:.medium))
+            }.padding(12).background(green.opacity(0.05),in:RoundedRectangle(cornerRadius:10)).padding(.bottom,14)
         }.padding(.horizontal,12).padding(.top,19).frame(width:188)
          .background(Color(nsColor:.windowBackgroundColor))
     }
@@ -266,8 +238,8 @@ struct LibraryView:View {
         let selected=draft.id==s.id
         return Button{choose(s)}label:{
             HStack(spacing:9){
-                Image(systemName:"square.stack").foregroundStyle(selected ? green:Color.secondary)
-                Text(selected ? (draft.name.isEmpty ? "未命名技能":draft.name):s.name)
+                Image(systemName:s.isWriting ? "square.and.pencil":"square.stack").foregroundStyle(selected ? green:Color.secondary)
+                Text(selected ? (draft.name.isEmpty ? "未命名技能":draft.name):(s.name.isEmpty ? "未命名技能":s.name))
                     .lineLimit(1).fontWeight(selected ? .medium:.regular)
                 Spacer(minLength:0)
             }.padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
@@ -278,10 +250,18 @@ struct LibraryView:View {
         HStack(spacing:12){
             TextField("技能名称",text:$draft.name).textFieldStyle(.plain)
                 .font(.system(size:19,weight:.semibold)).accessibilityLabel("技能名称")
-            Text(msg).font(.caption).foregroundStyle(.secondary).fixedSize()
-            Button("试运行"){model.start(draft.prepared())}.disabled(!ready)
-            Button("保存"){save()}.buttonStyle(.borderedProminent).tint(green)
-                .keyboardShortcut("s").disabled(!ready)
+            Text(book.message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(book.message)
+            HStack(spacing:8){
+                Button{book.undo()}label:{Image(systemName:"arrow.uturn.backward")}
+                    .disabled(!book.canUndo).help("撤销 ⌘Z").accessibilityLabel("撤销")
+                Button{book.redo()}label:{Image(systemName:"arrow.uturn.forward")}
+                    .disabled(!book.canRedo).help("重做 ⇧⌘Z").accessibilityLabel("重做")
+            }.buttonStyle(.plain)
+            Button{if book.flush(){ai.visible.toggle();if !ai.visible {ai.clear()}}}label:{
+                Label("问 AI",systemImage:"sparkles")
+            }.disabled(!ready)
+            Button(book.draft.prepared().isWriting ? "开始写作":"开始指导"){if book.flush(){ai.clear();model.launch(book.draft.prepared())}}
+                .buttonStyle(.borderedProminent).tint(green).disabled(!ready)
         }.padding(.horizontal,24).frame(height:62)
     }
     private func move(_ id:UUID,_ offset:Int){
@@ -295,6 +275,11 @@ struct LibraryView:View {
             VStack(spacing:0){
                 header
                 Divider()
+                if draft.steps.allSatisfy(\.isBlank) {
+                    Text("每步写一个动作，比如点击「新增」。用「」标出名称，桐木会在屏幕上找它。")
+                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,24).padding(.top,12)
+                }
+                if ai.visible {SkillQuestionView(ai:ai,draft:draft)}
                 ScrollViewReader{proxy in
                     ScrollView{
                         VStack(spacing:0){
@@ -302,7 +287,7 @@ struct LibraryView:View {
                             ForEach($draft.steps){$step in
                                 let id=step.id
                                 let index=draft.steps.firstIndex(where:{$0.id==id}) ?? 0
-                                StepEditor(step:$step,index:index,count:draft.steps.count,expanded:model.openStep==id,onError:{msg="粘贴失败，请选择本机文件"},toggle:{
+                                StepEditor(step:$step,index:index,count:draft.steps.count,expanded:model.openStep==id,onError:{book.message="粘贴失败，请选择本机文件"},toggle:{
                                     model.openStep=model.openStep==id ? nil:id
                                     if model.openStep==id {DispatchQueue.main.async{proxy.scrollTo(id)}}
                                 },grip:AnyGesture(reorder(id).map{_ in ()}),move:{move(id,$0)},remove:{
@@ -332,11 +317,11 @@ struct LibraryView:View {
                     }.id(draft.id)
                 }
             }.background(Color(nsColor:.textBackgroundColor))
-        }.frame(minWidth:700,minHeight:490).disabled(model.savingSkill)
-        .onAppear{if draft.name.isEmpty && !dirty {draft=model.skills.first ?? .fresh([])}}
-        .onChange(of:draft){_,_ in
-            dirty=existing.map{$0 != draft} ?? (draft.steps.contains{!$0.isBlank} || draft.name != Skill.fresh(model.skills).name)
-            if dirty {msg=""}
+        }.frame(minWidth:760,minHeight:490)
+        .onDisappear{ai.cancel();book.flush()}
+        .onChange(of:draft){previous,next in
+            ai.clear()
+            if previous.id != next.id {ai.question="";ai.visible=false}
         }
     }
 }
@@ -351,11 +336,26 @@ struct StepEditor:View {
     let move:(Int)->Void
     let remove:()->Void
     private var number:String {String(format:"步骤 %02d",index+1)}
-    private func pickFiles(){
+    private final class Cursor:ObservableObject {
+        @Published var index=0
+        @Published var id=UUID()
+        @Published var caret:Int?
+    }
+    @StateObject private var cursor=Cursor()
+    private func focus(_ index:Int,at position:Int?=nil){
+        cursor.index=index;cursor.caret=position;cursor.id=UUID()
+        if !expanded {toggle()}
+    }
+    private func insert(_ urls:[URL],at index:Int,selection:NSRange?=nil){
+        if let next=step.insertFiles(urls,at:index,selection:selection){
+            focus(next,at:0)
+        }
+    }
+    private func pickFiles(at index:Int){
         let panel=NSOpenPanel()
         panel.allowsMultipleSelection=true;panel.canChooseDirectories=false
-        panel.prompt="添加附件"
-        if panel.runModal() == .OK {step.attach(panel.urls)}
+        panel.prompt="插入"
+        if panel.runModal() == .OK {insert(panel.urls,at:index)}
     }
     private var handle:some View {
         VStack(spacing:2.5){
@@ -365,27 +365,53 @@ struct StepEditor:View {
                     Circle().frame(width:2.5,height:2.5)
                 }
             }
-        }.foregroundStyle(.secondary).frame(width:24,height:36)
+        }.foregroundStyle(.secondary).frame(width:20,height:26)
          .contentShape(Rectangle()).gesture(grip).help("拖动调整顺序")
     }
     private var numberButton:some View{
-        Button(action:toggle){
+        Button{if expanded {toggle()}else{focus(0)}}label:{
             Text(number).font(.system(size:12,weight:.semibold).monospacedDigit())
-                .foregroundStyle(green).padding(.vertical,5).padding(.horizontal,9)
-                .background(green.opacity(0.09),in:RoundedRectangle(cornerRadius:7))
+                .foregroundStyle(green).padding(.vertical,4).padding(.horizontal,8)
+                .background(green.opacity(0.09),in:RoundedRectangle(cornerRadius:6))
         }.buttonStyle(.plain).accessibilityLabel(number+(expanded ? " 收起":" 编辑"))
     }
-    private var editor:some View {
-        StepText(label:number+"内容",text:$step.instruction,expanded:expanded,
-                 activate:{if !expanded {toggle()}},attach:{step.attach($0)},error:onError)
-            .frame(maxWidth:.infinity,alignment:.leading)
-            .overlay(alignment:.topLeading){
-                if step.instruction.isEmpty {
-                    Text(step.files.isEmpty ? "这一步要做什么？":"查看附件")
-                        .font(.system(size:15)).foregroundStyle(.tertiary)
-                        .padding(.top,5).allowsHitTesting(false)
+    private func paragraph(_ i:Int)->Binding<String>{
+        Binding(get:{
+            let parts=step.paragraphs
+            return parts.indices.contains(i) ? parts[i]:""
+        },set:{step.setParagraph(i,$0)})
+    }
+    @ViewBuilder private func textBlock(_ index:Int,_ content:String)->some View {
+        let placeholder=index==0 ? "这一步要做什么？":"继续写，或粘贴图片和文件"
+        if expanded {
+            StepText(label:number+"内容"+String(index+1),text:paragraph(index),
+                     attach:{insert($0,at:index,selection:$1)},error:onError,
+                     focusID:index==cursor.index ? cursor.id:nil,caret:cursor.caret)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .overlay(alignment:.topLeading){
+                    if content.isEmpty {
+                        Text(placeholder).font(.system(size:14)).foregroundStyle(.tertiary)
+                            .padding(.top,5).allowsHitTesting(false)
+                    }
                 }
-            }.clipped()
+                .overlay(alignment:.leading){
+                    Button{pickFiles(at:index)}label:{
+                        Image(systemName:"plus").frame(width:22,height:24)
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).offset(x:-26)
+                        .help("在这段文字下方插入图片或文件")
+                }
+        }else if !content.isEmpty || (index==0 && step.files.isEmpty) {
+            VStack(alignment:.leading,spacing:6){
+                if content.isEmpty {Text(placeholder).foregroundStyle(.tertiary)}
+                else if index==0 {
+                    Text(verbatim:step.name).font(.system(size:17,weight:.semibold))
+                    if !step.desc.isEmpty {Text(verbatim:step.desc)}
+                }else {Text(verbatim:content)}
+            }.font(.system(size:15)).lineSpacing(4)
+             .fixedSize(horizontal:false,vertical:true)
+             .frame(maxWidth:.infinity,alignment:.leading)
+             .contentShape(Rectangle()).onTapGesture{focus(index)}
+        }
     }
     private var options:some View {
         Menu{
@@ -396,47 +422,47 @@ struct StepEditor:View {
         }label:{Image(systemName:"ellipsis").frame(width:22,height:16)}
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(number+"更多操作")
     }
-    private var materials:some View{
-        VStack(alignment:.leading,spacing:7){
-            ForEach(step.files,id:\.self){path in
-                HStack(spacing:7){
-                    Image(nsImage:NSWorkspace.shared.icon(forFile:path)).resizable().frame(width:17,height:17)
-                    Text(URL(fileURLWithPath:path).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                    Button{step.files.removeAll{$0==path}}label:{Image(systemName:"xmark.circle.fill")}
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("移除附件").accessibilityLabel("移除附件")
-                }.font(.callout).padding(.horizontal,9).padding(.vertical,5)
-                 .background(.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:7))
+    var body:some View {
+        let parts=step.paragraphs,paths=step.files
+        VStack(alignment:.leading,spacing:10){
+            HStack(spacing:6){
+                handle
+                numberButton
+                if let target=step.focusLabel {
+                    Label(target,systemImage:"circle.dashed").font(.system(size:11)).lineLimit(1)
+                        .foregroundStyle(.secondary).help("指导时会尝试在屏幕上圈出「"+target+"」")
+                }
+                Spacer()
+                Button{pickFiles(at:paths.count)}label:{
+                    Image(systemName:"paperclip").frame(width:24,height:24)
+                }.buttonStyle(.plain).foregroundStyle(.secondary).help("在末尾添加图片或文件")
+                 .accessibilityLabel("添加附件")
+                if expanded {
+                    Button("完成"){toggle()}.buttonStyle(.plain).foregroundStyle(green)
+                }
+                options
             }
-            HStack(spacing:10){
-                Button(action:pickFiles){Label("添加附件",systemImage:"paperclip")}
-                    .buttonStyle(.plain).foregroundStyle(green).help("一次可选多个文件")
-                Text("也可粘贴或拖入文件和截图").foregroundStyle(.secondary)
-            }.font(.caption).padding(.top,3)
-        }.padding(.bottom,7)
-    }
-    var body:some View{
-        HStack(alignment:.top,spacing:8){
-            handle
-            numberButton.padding(.top,5)
-            VStack(alignment:.leading,spacing:6){
-                editor
-                if expanded {materials}
-            }.padding(.top,3)
-            if expanded {options.padding(.top,8)}
-            else if !step.files.isEmpty {
-                Label(String(step.files.count),systemImage:"paperclip")
-                    .font(.caption).foregroundStyle(.secondary).padding(.top,10)
-            }
-        }.padding(.leading,8).padding(.trailing,14).padding(.vertical,10)
-         .background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:12))
-         .overlay(RoundedRectangle(cornerRadius:12).stroke(expanded ? green.opacity(0.55):Color.primary.opacity(0.13),lineWidth:1).allowsHitTesting(false))
-         .background{Color.clear.contentShape(Rectangle()).onTapGesture{if !expanded {toggle()}}}
+            VStack(alignment:.leading,spacing:10){
+                ForEach(parts.indices,id:\.self){i in
+                    if i>0 {
+                        StepMaterial(url:URL(fileURLWithPath:paths[i-1]),remove:expanded ? {
+                            step.removeFile(at:i-1);focus(i-1)
+                        }:nil).id(paths[i-1])
+                    }
+                    textBlock(i,parts[i])
+                        .dropDestination(for:URL.self){urls,_ in
+                            guard urls.contains(where:\.isFileURL) else{return false}
+                            insert(urls,at:i);return true
+                        }
+                }
+            }.padding(.leading,26).padding(.trailing,6)
+        }.padding(.horizontal,10).padding(.top,9).padding(.bottom,14)
+         .background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:10))
+         .overlay(RoundedRectangle(cornerRadius:10).stroke(expanded ? green.opacity(0.38):Color.clear).allowsHitTesting(false))
+         .background{Color.clear.contentShape(Rectangle()).onTapGesture{if !expanded {focus(0)}}}
          .dropDestination(for:URL.self){urls,_ in
-            let files=urls.filter(\.isFileURL)
-            guard !files.isEmpty else{return false}
-            if !expanded {toggle()}
-            step.attach(files)
-            return true
+            guard urls.contains(where:\.isFileURL) else{return false}
+            insert(urls,at:paths.count);return true
          }
     }
 }

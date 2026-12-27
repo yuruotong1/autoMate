@@ -35,21 +35,15 @@ final class StepClipboard {
 
 // Maintain insertion point, undo history and Chinese IME while expanding.
 final class StepTextView:NSTextView {
-    var activate:(()->Void)?
     var onText:((String)->Void)?
-    var onFiles:(([URL])->Void)?
+    var onFiles:(([URL],NSRange)->Void)?
+    var focusID:UUID?
     var onError:(()->Void)?
-    var expanded=false
     private let edits=UndoManager()
     override var undoManager:UndoManager? {edits}
     override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
-    override func mouseDown(with event:NSEvent){
-        if !expanded {activate?()}
-        super.mouseDown(with:event)
-    }
     override func didChangeText(){
         super.didChangeText()
-        if !expanded {activate?()}
         onText?(string)
         invalidateIntrinsicContentSize()
     }
@@ -57,8 +51,7 @@ final class StepTextView:NSTextView {
         do {
             let urls=try StepClipboard.shared.files(from:NSPasteboard.general.pasteboardItems ?? [])
             if urls.isEmpty {super.paste(sender);return}
-            if !expanded {activate?()}
-            onFiles?(urls)
+            onFiles?(urls,selectedRange())
         }catch{onError?()}
     }
     override func performKeyEquivalent(with event:NSEvent)->Bool {
@@ -84,10 +77,10 @@ struct StepText:NSViewRepresentable {
     @Environment(\.isEnabled) private var enabled
     let label:String
     @Binding var text:String
-    let expanded:Bool
-    let activate:()->Void
-    let attach:([URL])->Void
+    let attach:([URL],NSRange)->Void
     let error:()->Void
+    var focusID:UUID?=nil
+    var caret:Int?=nil
     func makeNSView(context:Context)->StepTextView{
         let view=StepTextView(frame:NSRect(x:0,y:0,width:360,height:30))
         view.isRichText=false;view.importsGraphics=false
@@ -105,34 +98,34 @@ struct StepText:NSViewRepresentable {
         return view
     }
     func updateNSView(_ view:StepTextView,context:Context){
-        let opening=expanded && !view.expanded
-        view.expanded=expanded
+        let opening=focusID != nil && focusID != view.focusID
+        view.focusID=focusID
         view.isEditable=enabled
         view.setAccessibilityLabel(label)
-        view.activate=activate;view.onFiles=attach;view.onError=error
+        view.onFiles=attach;view.onError=error
         view.onText={value in if text != value {text=value}}
         if !view.hasMarkedText(),view.string != text {
             view.string=text;view.undoManager?.removeAllActions()
         }
         if opening {
             DispatchQueue.main.async { [weak view] in
-                guard let view,view.expanded,view.isEditable,let w=view.window,w.firstResponder !== view else{return}
+                guard let view,view.isEditable,view.focusID==focusID,let w=view.window else{return}
                 if w.makeFirstResponder(view) {
                     let end=(view.string as NSString).range(of:"\n").location
-                    view.setSelectedRange(NSRange(location:min(end,view.string.utf16.count),length:0))
+                    view.setSelectedRange(NSRange(location:min(caret ?? end,view.string.utf16.count),length:0))
+                    view.scrollRangeToVisible(view.selectedRange())
                 }
             }
-        }else if !expanded,view.window?.firstResponder===view {view.window?.makeFirstResponder(nil)}
+        }
     }
     func sizeThatFits(_ proposal:ProposedViewSize,nsView view:StepTextView,context:Context)->CGSize?{
         guard let width=proposal.width,width.isFinite,width>0 else{return nil}
-        var height:CGFloat=29
-        if expanded,let font=view.font {
-            let content=text+(text.hasSuffix("\n") ? " ":"")
-            let measured=(content as NSString).boundingRect(with:CGSize(width:max(width-1,1),height:100000),
-                options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:font])
-            height=max(height,ceil(measured.height)+13)
-        }
-        return CGSize(width:width,height:height)
+        // Reserve the insertion line after a trailing Return.
+        let content=text+(text.hasSuffix("\n") ? " ":"")
+        let measured=(content as NSString).boundingRect(
+            with:CGSize(width:max(floor(width),1),height:.greatestFiniteMagnitude),
+            options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:view.font ?? .systemFont(ofSize:15)])
+        let height=ceil(measured.height)+2*view.textContainerInset.height+3
+        return CGSize(width:width,height:max(29,height))
     }
 }

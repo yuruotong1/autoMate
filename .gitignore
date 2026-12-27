@@ -7,3 +7,6 @@ assist/.build/
 
 __pycache__/
 *.pyc
+
+# Local exports may include personal documents.
+/outputs/

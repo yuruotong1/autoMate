@@ -16,7 +16,7 @@ extension Skill {
         s.steps=s.steps.filter{!$0.isBlank}
         for i in s.steps.indices {
             let text=s.steps[i].instruction.trimmingCharacters(in:.whitespacesAndNewlines)
-            s.steps[i].instruction=text.isEmpty ? "查看附件":text
+            s.steps[i].instruction=text
         }
         return s
     }
@@ -67,5 +67,50 @@ extension Skill {
         let new=Step()
         steps.insert(new,at:index+1)
         return new.id
+    }
+}
+
+extension Step {
+    var paragraphs:[String] {
+        let tail=afterFiles ?? []
+        return [instruction]+files.indices.map{tail.indices.contains($0) ? tail[$0]:""}
+    }
+    var plainText:String {paragraphs.filter{!$0.isEmpty}.joined(separator:"\n")}
+    mutating func setParagraph(_ index:Int,_ value:String){
+        if index==0 {instruction=value;return}
+        guard files.indices.contains(index-1) else{return}
+        var tail=Array(paragraphs.dropFirst())
+        tail[index-1]=value
+        afterFiles=tail.allSatisfy(\.isEmpty) ? nil:tail
+    }
+    // NSTextView selections are UTF-16 ranges. Keep the text after the caret
+    // editable below the last inserted file, including on a multi-file paste.
+    mutating func insertFiles(_ urls:[URL],at index:Int,selection:NSRange?=nil)->Int? {
+        var paths=files,parts=paragraphs
+        guard parts.indices.contains(index) else{return nil}
+        var seen=Set(paths)
+        let added=urls.filter(\.isFileURL).map(\.path).filter{seen.insert($0).inserted}
+        guard !added.isEmpty else{return nil}
+        let text=parts[index]
+        let range=selection.flatMap{Range($0,in:text)} ?? text.endIndex..<text.endIndex
+        parts[index]=String(text[..<range.lowerBound])
+        parts.insert(contentsOf:repeatElement("",count:added.count),at:index+1)
+        parts[index+added.count]=String(text[range.upperBound...])
+        paths.insert(contentsOf:added,at:index)
+        files=paths;instruction=parts[0]
+        afterFiles=Array(parts.dropFirst())
+        return index+added.count
+    }
+    mutating func removeFile(at index:Int){
+        guard files.indices.contains(index) else{return}
+        var parts=paragraphs
+        let next=parts.remove(at:index+1)
+        if !parts[index].isEmpty && !next.isEmpty && !parts[index].hasSuffix("\n") && !next.hasPrefix("\n"){
+            parts[index]+="\n"
+        }
+        parts[index]+=next
+        files.remove(at:index)
+        instruction=parts[0]
+        afterFiles=parts.count==1 ? nil:Array(parts.dropFirst())
     }
 }

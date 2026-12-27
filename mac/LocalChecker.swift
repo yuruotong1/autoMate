@@ -1,6 +1,6 @@
 import Foundation
 
-struct Finding:Decodable {let state:String;var i:Int?,at:Int?,key:String?,note:String?,answer:String?,via:String?,box:[Double]?,others:[[Double]]?}
+struct Finding:Decodable {let state:String;var completed:Bool?,evidence:String?,i:Int?,at:Int?,key:String?,note:String?,answer:String?,via:String?,box:[Double]?,others:[[Double]]?}
 
 
 // A single JSONL session per observation. All I/O and idle cleanup are serialized.
@@ -16,7 +16,10 @@ final class LocalChecker {
         if let child=active,child.isRunning {child.interrupt()}
     }
     private let idleTimeout:TimeInterval
-    init(idleTimeout:TimeInterval=45){self.idleTimeout=idleTimeout}
+    private let requestTimeout:TimeInterval
+    init(idleTimeout:TimeInterval=45,requestTimeout:TimeInterval=25){
+        self.idleTimeout=idleTimeout;self.requestTimeout=requestTimeout
+    }
     private var process: Process?
     private var writer: FileHandle?
     private var reader: FileHandle?
@@ -85,7 +88,7 @@ final class LocalChecker {
             lock.lock();active=child;lock.unlock()
             defer {lock.lock();active=nil;lock.unlock()}
             let watchdog=DispatchWorkItem{if child.isRunning {child.terminate()}}
-            DispatchQueue.global().asyncAfter(deadline:.now()+25,execute:watchdog)
+            DispatchQueue.global().asyncAfter(deadline:.now()+requestTimeout,execute:watchdog)
             defer {watchdog.cancel()}
             try writer.write(contentsOf:data+Data([10]))
             var bytes=Data()

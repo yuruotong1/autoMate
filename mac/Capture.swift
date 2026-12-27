@@ -3,12 +3,23 @@ import ScreenCaptureKit
 import ImageIO
 
 final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDelegate {
+    private let hasDisplayAccess:()->Bool
+    init(hasDisplayAccess:@escaping ()->Bool = CGPreflightScreenCaptureAccess){
+        self.hasDisplayAccess=hasDisplayAccess
+        super.init()
+    }
+    var displayChanging:(()->Void)?
+    var displayAccessNeeded:(()->Void)?
     private var stream: SCStream?
-    private var sourceWindow:(SCContentFilter,SCStreamConfiguration)?
+    private var activeSource:(SCContentFilter,SCStreamConfiguration)?
+    private var earlyFrame:(Int,Data)?
     private var pendingRead=0
     var cancelled:(()->Void)?
     func readCurrent(){
-        guard let (filter,c)=sourceWindow else{cancelled?();return}
+        guard let (filter,c)=activeSource else{cancelled?();return}
+        if wantsDisplay && !hasDisplayAccess() {
+            stop();displayAccessNeeded?();return
+        }
         pendingRead+=1
         let key=session,read=pendingRead
         capture(filter,c,session:key,read:read)
@@ -34,8 +45,12 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
             }
         }
     }
-    func abortPick(){pendingRead+=1;if waiting {session+=1;finishSelection()}}
+    func abortPick(){
+        pendingRead+=1
+        if waiting {releaseSession()}
+    }
     private lazy var picker = SCContentSharingPicker.shared
+    private var pickerActive = false
     private var waiting = false
     private var single = true
     private var wantsDisplay = false
@@ -49,13 +64,16 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
         displayDeadline=task
         DispatchQueue.main.asyncAfter(deadline:.now()+8,execute:task)
     }
-    // Only voice questions about the screen enter this path. A deliberate
-    // single-window follow always wins. No standing capture or system audio.
-    func readDisplay(){
+    // A running skill stays on the display chosen at launch, even if the
+    // pointer subsequently travels to another display.
+    func readDisplay(){openDisplay(once:true)}
+    func followDisplay(){openDisplay(once:false)}
+    private func openDisplay(once:Bool){
         guard stream==nil,!waiting else{cancelled?();return}
-        single=true;wantsDisplay=true;waiting=true;session+=1
+        // Neither path asks for permission or presents the sharing picker.
+        guard hasDisplayAccess() else{displayAccessNeeded?();return}
+        single=once;wantsDisplay=true;waiting=true;session+=1
         let key=session
-        guard CGPreflightScreenCaptureAccess() else{systemPicker();return}
         boundDisplayRead(key)
         let screen=NSScreen.screens.first{$0.frame.contains(NSEvent.mouseLocation)} ?? NSScreen.main
         guard let id=(screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else{
@@ -65,9 +83,11 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
             DispatchQueue.main.async{
                 guard let self,self.waiting,self.session==key else{return}
                 guard let content,let screen=content.displays.first(where:{$0.displayID==id}) else{
-                    self.stop("无法读取当前显示器，请重新选择");return
+                    self.stop("无法读取当前显示器，请重试");return
                 }
-                let own=content.applications.filter{$0.processID==ProcessInfo.processInfo.processIdentifier}
+                let own=content.applications.filter{
+                    $0.processID==ProcessInfo.processInfo.processIdentifier || $0.bundleIdentifier==Bundle.main.bundleIdentifier
+                }
                 let filter=SCContentFilter(display:screen,excludingApplications:own,exceptingWindows:[])
                 self.begin(filter,display:screen)
             }
@@ -140,40 +160,47 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
         begin(SCContentFilter(desktopIndependentWindow:window),selected:window)
     }
     private func systemPicker(){
+        guard waiting,!wantsDisplay else{return}
         var config = SCContentSharingPickerConfiguration()
-        config.allowedPickerModes = wantsDisplay ? [.singleDisplay]:[.singleWindow]
+        config.allowedPickerModes = [.singleWindow]
         config.excludedBundleIDs = [Bundle.main.bundleIdentifier ?? "local.tongmu.mini"]
         config.allowsChangingSelectedContent = false
         picker.defaultConfiguration = config
+        pickerActive=true
         picker.add(self)
         picker.isActive = true
         NSApp.activate(ignoringOtherApps:true)
-        picker.present(using:wantsDisplay ? .display:.window)
+        picker.present(using:.window)
     }
     private func finishSelection(){
         displayDeadline?.cancel();displayDeadline=nil
         waiting=false
+        guard pickerActive else{return}
+        pickerActive=false
         picker.remove(self)
         picker.isActive=false
     }
     func stop(_ message:String = "") {
+        releaseSession()
+        status?(false,message)
+    }
+    private func releaseSession(){
         session+=1; timeout?.cancel();timeout=nil
         let old = stream
-        stream = nil;sourceWindow=nil
+        stream=nil;activeSource=nil;earlyFrame=nil;target=nil
         old?.stopCapture { _ in }
         finishSelection()
         sampler?.stop();sampler=nil;revision=0
-        status?(false,message)
     }
     func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        DispatchQueue.main.async { if self.waiting { self.finishSelection();self.cancelled?() } }
+        DispatchQueue.main.async { if self.pickerActive && self.waiting { self.finishSelection();self.cancelled?() } }
     }
     func contentSharingPickerStartDidFailWithError(_ error: Error) {
-        DispatchQueue.main.async { if self.waiting {self.stop("未能打开共享选择器")} }
+        DispatchQueue.main.async { if self.pickerActive && self.waiting {self.stop("未能打开共享选择器")} }
     }
     func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
         DispatchQueue.main.async { [weak self] in
-            guard let self else{return}
+            guard let self,self.pickerActive else{return}
             self.begin(filter)
         }
     }
@@ -185,11 +212,7 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
         if #available(macOS 15.2,*),chosen==nil,filter.includedWindows.count==1 {chosen=filter.includedWindows.first}
         target=nil
         if wantsDisplay {
-            var actual=display
-            if #available(macOS 15.2,*),actual==nil,filter.includedDisplays.count==1 {
-                actual=filter.includedDisplays.first
-            }
-            if let screen=actual {
+            if let screen=display {
                 let rect=CGDisplayBounds(screen.displayID)
                 if abs(rect.width-r.width)<2,abs(rect.height-r.height)<2 {
                     target=MarkTarget(id:kCGNullWindowID,bounds:rect,display:screen.displayID)
@@ -211,11 +234,16 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
             capture(filter,c,session:key,retries:wantsDisplay ? 0:2)
             return
         }
-        self.waiting=false;sourceWindow=(filter,c)
         let s=SCStream(filter:filter,configuration:c,delegate:self)
         self.stream=s
-        let source=WindowSampler()
+        let source=WindowSampler(desktop:wantsDisplay)
         self.sampler=source
+        source.changing={ [weak self,weak source] in
+            DispatchQueue.main.async {
+                guard let self,let source,self.sampler === source else{return}
+                self.displayChanging?()
+            }
+        }
         source.changed={ [weak self,weak source] id in
             DispatchQueue.main.async {guard let self,let source,self.sampler === source else{return}
                 self.revision=id
@@ -223,26 +251,55 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
         }
         source.output={ [weak self,weak source] id,data in
             DispatchQueue.main.async {guard let self,let source,self.sampler === source,self.revision==id else{return}
-                self.frame?(id,data)
+                if self.waiting {self.earlyFrame=(id,data)}else{self.frame?(id,data)}
             }
         }
         do {
             try s.addStreamOutput(source,type:.screen,sampleHandlerQueue:source.queue)
             s.startCapture { [weak self] error in DispatchQueue.main.async {
-                guard let self,self.stream === s else { return }
-                if error != nil { self.stop("无法读取所选窗口");return }
-                let timer=DispatchWorkItem{[weak self] in
-                    guard let self,self.session==key else{return}
-                    self.stop()
+                guard let self,self.stream === s,self.session==key else {
+                    // Cancellation can race startCapture's completion.
+                    if error==nil {s.stopCapture{_ in}}
+                    return
                 }
-                self.timeout=timer
-                DispatchQueue.main.asyncAfter(wallDeadline:.now()+600,execute:timer)
+                if error != nil {self.stop(self.wantsDisplay ? "无法读取当前屏幕":"无法读取所选窗口");return}
+                self.waiting=false;self.activeSource=(filter,c)
+                if self.wantsDisplay {
+                    self.displayDeadline?.cancel();self.displayDeadline=nil
+                    self.ensureFirstFrame(key)
+                }else{
+                    let timer=DispatchWorkItem{[weak self] in
+                        guard let self,self.session==key else{return}
+                        self.stop()
+                    }
+                    self.timeout=timer
+                    DispatchQueue.main.asyncAfter(wallDeadline:.now()+600,execute:timer)
+                }
                 self.status?(true,"")
+                if let (id,data)=self.earlyFrame,self.session==key,self.revision==id {
+                    self.earlyFrame=nil;self.frame?(id,data)
+                }
             }}
-        } catch { self.stop("窗口观察未开启") }
+        } catch { self.stop(wantsDisplay ? "屏幕观察未开启":"窗口观察未开启") }
+    }
+    // A static display can report only idle buffers. Seed the same sampler
+    // from a single screenshot if a complete stream frame never arrived.
+    private func ensureFirstFrame(_ key:Int){
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.5){[weak self] in
+            guard let self,self.session==key,self.revision==0,
+                  let (filter,c)=self.activeSource,let sampler=self.sampler else{return}
+            guard self.hasDisplayAccess() else{self.stop();self.displayAccessNeeded?();return}
+            SCScreenshotManager.captureSampleBuffer(contentFilter:filter,configuration:c){[weak self] sample,_ in
+                DispatchQueue.main.async{
+                    guard let self,self.session==key,self.revision==0 else{return}
+                    guard let pixel=sample?.imageBuffer else{self.stop("未能读取屏幕，请重试");return}
+                    sampler.queue.async{sampler.seed(pixel)}
+                }
+            }
+        }
     }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        DispatchQueue.main.async { if self.stream === stream {self.stop("窗口观察已停止")} }
+        DispatchQueue.main.async { if self.stream === stream {self.stop(self.wantsDisplay ? "屏幕观察已停止":"窗口观察已停止")} }
     }
 }
 
@@ -250,10 +307,18 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
 // candidate buffer is retained, including when the window goes static.
 final class WindowSampler: NSObject, SCStreamOutput {
     let queue = DispatchQueue(label:"studio.frames",qos:.utility)
+    private let desktop:Bool
+    private var sent:ScreenPrint?
+    private var latest:ScreenPrint?
+    private var sentAt:TimeInterval = -.infinity
     private var policy = WatchPolicy()
     private var pending: CVPixelBuffer?
     private var timer: DispatchWorkItem?
     private var revision = 0
+    init(desktop:Bool=false){
+        self.desktop=desktop
+        super.init()
+    }
     static func hasContent(_ image:CGImage)->Bool{
         guard image.width>12,image.height>12,
               let c=CGContext(data:nil,width:96,height:64,bitsPerComponent:8,bytesPerRow:96,
@@ -282,6 +347,7 @@ final class WindowSampler: NSObject, SCStreamOutput {
         guard CGImageDestinationFinalize(dest) else{return nil}
         return bytes as Data
     }
+    var changing:(()->Void)?
     var changed: ((Int)->Void)?
     var output: ((Int,Data)->Void)?
 
@@ -290,6 +356,7 @@ final class WindowSampler: NSObject, SCStreamOutput {
             self.timer?.cancel()
             self.timer=nil
             self.pending=nil
+            self.sent=nil;self.latest=nil
             self.policy=WatchPolicy()
         }
     }
@@ -302,9 +369,14 @@ final class WindowSampler: NSObject, SCStreamOutput {
         accept(pixel)
     }
 
+    func seed(_ pixel:CVPixelBuffer){
+        if revision==0 && pending==nil {accept(pixel)}
+    }
+
     func accept(_ pixel:CVPixelBuffer) {
-        guard let signature=ScreenPrint(pixel:pixel),
-              policy.change(signature,at:ProcessInfo.processInfo.systemUptime) else{return}
+        guard let signature=ScreenPrint(pixel:pixel) else{return}
+        if desktop {sampleDesktop(pixel,signature);return}
+        guard policy.change(signature,at:ProcessInfo.processInfo.systemUptime) else{return}
         revision += 1
         let id=revision
         changed?(id)
@@ -313,6 +385,29 @@ final class WindowSampler: NSObject, SCStreamOutput {
         guard policy.due != nil else{return}
         pending=pixel
         schedule(id)
+    }
+
+    // A clock or animation can keep an entire desktop from ever settling.
+    // Keep the most recent changed frame without pushing its deadline back.
+    private func sampleDesktop(_ pixel:CVPixelBuffer,_ signature:ScreenPrint){
+        if timer==nil,let sent,!signature.differs(from:sent){return}
+        pending=pixel;latest=signature
+        guard timer==nil else{return}
+        // Hide the previous ring while the user scrolls. Redraw even if
+        // the page returns to its first position during the settling time.
+        if sent != nil {changing?()}
+        let delay=max(WatchPolicy.settle,sentAt+WatchPolicy.minFireGap-ProcessInfo.processInfo.systemUptime)
+        let job=DispatchWorkItem{[weak self] in
+            guard let self,let pixel=self.pending,let signature=self.latest else{return}
+            self.timer=nil;self.pending=nil;self.latest=nil
+            guard let data=Self.jpeg(pixel) else{return}
+            self.sent=signature;self.sentAt=ProcessInfo.processInfo.systemUptime
+            self.revision+=1
+            self.changed?(self.revision)
+            self.output?(self.revision,data)
+        }
+        timer=job
+        queue.asyncAfter(deadline:.now()+delay,execute:job)
     }
 
     private func schedule(_ id:Int) {
