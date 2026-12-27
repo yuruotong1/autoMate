@@ -6,12 +6,25 @@ struct MarkTarget {
     let id:CGWindowID
     let bounds:CGRect
     var display:CGDirectDisplayID?=nil
+    // A display's capture is scaled independently of its Retina resolution.
+    // Resolve the same display rather than the active app's screen or cursor.
+    func appKitFrame(top:CGFloat)->CGRect? {
+        if let display {
+            return NSScreen.screens.first{screen in
+                (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value==display
+            }?.frame
+        }
+        return CGRect(x:bounds.minX,y:top-bounds.maxY,width:bounds.width,height:bounds.height)
+    }
     static func project(_ box:[Double],in frame:CGRect,top:CGFloat)->CGRect? {
+        project(box,into:CGRect(x:frame.minX,y:top-frame.maxY,width:frame.width,height:frame.height))
+    }
+    static func project(_ box:[Double],into frame:CGRect)->CGRect? {
         guard box.count==4,box.allSatisfy({$0.isFinite && $0>=0 && $0<=1}),
               box[2]>0,box[3]>0,box[0]+box[2]<=1.00001,box[1]+box[3]<=1.00001,
               frame.width>0,frame.height>0 else{return nil}
         return CGRect(x:frame.minX+box[0]*frame.width,
-                      y:top-frame.minY-(box[1]+box[3])*frame.height,
+                      y:frame.maxY-(box[1]+box[3])*frame.height,
                       width:box[2]*frame.width,height:box[3]*frame.height)
     }
     func obstruction(_ rect:NSRect,top:CGFloat)->String? {
@@ -81,16 +94,27 @@ private final class InkView:NSView {
 final class Marker {
     private var panel:NSPanel?
     private var timer:Timer?
+    private var guidance=false
+    private var spaceObserver:NSObjectProtocol?
     private(set) var problem=""
     private(set) var arrowCount=0
     private(set) var boxes=[CGRect]()
     func clear(){
         timer?.invalidate();timer=nil
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver=nil
+        }
+        guidance=false
         panel?.orderOut(nil);panel=nil;boxes=[];arrowCount=0;problem=""
     }
+    deinit {clear()}
     func connect(to note:CGRect?){
         guard let panel,let view=panel.contentView as? InkView else{return}
-        var paths=boxes.map{NSBezierPath(roundedRect:$0,xRadius:6,yRadius:6)}
+        var paths=boxes.map{box in
+            let radius=guidance ? min(box.width,box.height)/2:6
+            return NSBezierPath(roundedRect:box,xRadius:radius,yRadius:radius)
+        }
         if let note {
             for box in boxes {
                 guard let (a,b)=AnnotationInk.endpoints(note,box),hypot(b.x-a.x,b.y-a.y)<360 else{continue}
@@ -105,26 +129,38 @@ final class Marker {
         for path in paths {path.transform(using:move)}
         view.paths=paths;view.needsDisplay=true
     }
-    func show(_ box:[Double],on target:MarkTarget,others:[[Double]]=[])->CGRect?{
+    func show(_ box:[Double],on target:MarkTarget,others:[[Double]]=[],guidance:Bool=false)->CGRect?{
         clear()
-        guard let top=NSScreen.screens.first?.frame.maxY else{return nil}
+        guard let top=NSScreen.screens.first?.frame.maxY,let area=target.appKitFrame(top:top) else{
+            problem="显示器已变更";return nil
+        }
         for coords in [box]+Array(others.prefix(2)){
-            guard let rect=MarkTarget.project(coords,in:target.bounds,top:top),
+            guard let rect=MarkTarget.project(coords,into:area),
                   !boxes.contains(where:{$0.intersects(rect)}) else{problem="坐标无效";continue}
             if let reason=target.obstruction(rect,top:top){problem=reason;continue}
-            boxes.append(rect.insetBy(dx:-6,dy:-4).integral)
+            var ring=rect.insetBy(dx:guidance ? -10:-6,dy:guidance ? -6:-4).integral
+            if target.display != nil {ring=ring.intersection(area.insetBy(dx:3,dy:3))}
+            guard !ring.isEmpty else{problem="坐标无效";continue}
+            boxes.append(ring)
         }
         guard let first=boxes.first else{return nil}
+        self.guidance=guidance
         let p=NSPanel(contentRect:first,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=false
         p.ignoresMouseEvents=true;p.level = .floating;p.hidesOnDeactivate=false
         p.collectionBehavior=[.transient,.ignoresCycle,.fullScreenAuxiliary]
         p.contentView=InkView(frame:CGRect(origin:.zero,size:first.size))
         panel=p;connect(to:nil);p.orderFrontRegardless()
-        let end=ProcessInfo.processInfo.systemUptime+9
+        if guidance {
+            spaceObserver=NSWorkspace.shared.notificationCenter.addObserver(
+                forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main
+            ){[weak self] _ in self?.clear()}
+        }
+        let end=guidance ? Double.infinity:ProcessInfo.processInfo.systemUptime+9
         timer=Timer.scheduledTimer(withTimeInterval:0.25,repeats:true){[weak self] timer in
             guard let self else{timer.invalidate();return}
-            if ProcessInfo.processInfo.systemUptime>=end || !self.boxes.allSatisfy({target.obstruction($0,top:top)==nil}) {self.clear()}
+            if ProcessInfo.processInfo.systemUptime>=end || target.appKitFrame(top:top) != area ||
+                !self.boxes.allSatisfy({target.obstruction($0,top:top)==nil}) {self.clear()}
         }
         return first
     }

@@ -44,6 +44,7 @@ jobs:
         run: |
           npm ci --prefix assist --ignore-scripts --no-audit --no-fund
           npm test --prefix assist
+          node --test tests/steps.mjs
           python3 -m unittest discover -s tests -p 'test_updates.py' -v
           bash mac/package.sh "$PACKAGE"
       - name: Sign and publish preview

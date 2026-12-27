@@ -1,11 +1,21 @@
 import SwiftUI
 import AppKit
 
+struct WritingField:Codable,Equatable {
+    let label:String
+    let prompt:String
+    let example:String?
+}
+
 struct Step:Codable,Identifiable,Equatable {
     var id=UUID(),name="",desc="",fields="",guide="",action="",attachment=""
     // Keep older skills readable. One editable block maps to the existing
     // title and detail fields; hidden routing metadata stays untouched.
     var otherAttachments:[String]?
+    // Legacy steps store all text before the first file. Each subsequent
+    // paragraph belongs immediately after its corresponding attachment.
+    var afterFiles:[String]?
+    var writing:[WritingField]?
     var files:[String] {
         get { (attachment.isEmpty ? []:[attachment])+(otherAttachments ?? []) }
         set {
@@ -32,6 +42,7 @@ struct Step:Codable,Identifiable,Equatable {
 }
 struct Skill:Codable,Identifiable,Equatable {
     var id=UUID(),name="",keys="",steps=[Step()]
+    var isWriting:Bool {!steps.isEmpty && steps.allSatisfy{$0.writing?.isEmpty==false}}
     static func samples()->[Skill]{
         guard let url=Bundle.main.url(forResource:"samples",withExtension:"json"),
               let json=try? Data(contentsOf:url),
@@ -45,16 +56,46 @@ struct Skill:Codable,Identifiable,Equatable {
     }
 }
 final class Assistant:ObservableObject {
-    @Published var skills:[Skill] = (UserDefaults.standard.data(forKey:"local-skills-v1").flatMap{try? JSONDecoder().decode([Skill].self,from:$0)}) ?? Skill.samples()
+    @Published var pages:[Skill] = (UserDefaults.standard.data(forKey:"local-skills-v1").flatMap{try? JSONDecoder().decode([Skill].self,from:$0)}) ?? Skill.samples()
     @Published var compact=true
-    @Published var savingSkill=false
+    @Published private(set) var run:SkillRun?
+    var prepareRun:(()->Void)?
+    var revealTarget:((CGRect)->Void)?
+    var openWriting:((Skill)->Void)?
+    func launch(_ skill:Skill,practice:PracticeForm?=nil,reader:WindowReader=WindowReader(),external:Bool=false){
+        let task=skill.prepared()
+        guard !task.steps.isEmpty else{return}
+        stopRun();stopVoice();reset();clearChat()
+        input=""
+        prepareRun?()
+        if task.isWriting,!external,let openWriting {openWriting(task);return}
+        compact=false
+        let active=SkillRun(skill:task,reader:reader,practice:practice)
+        run=active
+        active.marked=revealTarget
+        active.close={ [weak self,weak active] in
+            if self?.run === active {self?.stopRun()}
+        }
+        active.changed={ [weak self,weak active] in
+            guard let self,let active,self.run === active else{return}
+            self.observing=active.capturing;self.update?()
+        }
+        active.start()
+        update?()
+    }
+    func stopRun(){
+        guard let old=run else{return}
+        run=nil;old.stop();observing=false;compact=true;update?()
+    }
+    var skills:[Skill] {
+        var names=Set<String>()
+        return pages.map{$0.prepared()}.filter{!$0.name.isEmpty && !$0.steps.isEmpty && names.insert($0.name).inserted}
+    }
     @Published var openStep:UUID?
     @Published var hoverGap:UUID?
     var stepRects=[UUID:CGRect]()
     @Published var recording=false
-    @Published var details=false
     var expand:(()->Void)?
-    var fold:(()->Void)?
     @Published var input=""
     @Published var notice=""
     @Published var answer=""
@@ -62,7 +103,6 @@ final class Assistant:ObservableObject {
     var showReply:((String,CGRect?)->Void)?
     var annotate:((String)->Void)?
     private var screenQuestion:String?
-    private var readingDisplay=false
     private var deadline:DispatchWorkItem?
     private var requestWorker:LocalChecker?
     private var history=[[String]]()
@@ -73,17 +113,15 @@ final class Assistant:ObservableObject {
     @Published var current:Skill?
     @Published var step=0
     @Published var issue=""
-    @Published var note=""
-    @Published var selected:UUID?
     var item:Step?{guard let s=current?.steps,s.indices.contains(step) else{return nil};return s[step]}
     let voice=Voice()
-    private let reader=WindowReader()
+    private let reader:WindowReader
+    static let accessNotice="未开启录屏权限 · 点此去设置"
     let marker=Marker()
     private let probe=WindowProbe()
     private func runProbe(){
         guard #available(macOS 14.4,*) else{notice="标注自检需要 macOS 14.4 或更高版本";return}
-        endFollow();reset();manual=true;showReply?("",nil)
-        readingDisplay=false
+        reset();showReply?("",nil)
         let win=probe.open()
         screenQuestion="请读出会议编号的数字，框出负责人和截止日期，说出这两项是否已填。只用一句中文简短回答。"
         notice="正在读取自检窗口…"
@@ -93,19 +131,17 @@ final class Assistant:ObservableObject {
             self.reader.probe(win)
         }
     }
-    @Published var spokenReplies=false
     @Published var voiceStatus="准备中…"
     @Published var inputLevel=0
     private var generation=0
-    private let watcher=LocalChecker()
-    private var hints=HintBudget()
-    private var pending:(revision:Int,data:Data)?
-    private var canWatch:Bool {observing && !manual && !listening && input.isEmpty && (compact || item != nil)}
-    private var ongoing:Int?
     var update:(()->Void)?
-    private var lastHint=""
-    private var manual=false
-    init(){
+    init(reader:WindowReader=WindowReader()){
+        self.reader=reader
+        reader.displayAccessNeeded={ [weak self] in
+            guard let self else{return}
+            self.screenQuestion=nil
+            self.notice=Self.accessNotice;self.update?()
+        }
         voice.preparing={ [weak self] label in
             self?.voiceStatus=label
             if label.hasPrefix("请允许"){NSApp.activate(ignoringOtherApps:true)}
@@ -129,53 +165,36 @@ final class Assistant:ObservableObject {
         voice.ended={ [weak self] message in
             guard let self else{return}
             if self.listening,self.screenQuestion != nil {self.cancelWindowChoice()}
-            self.listening=false;self.recording=false;self.spokenReplies=false
+            self.listening=false;self.recording=false
             if message=="语音已停止" {self.input=""}
             self.transcript=""
             self.notice=message;self.update?()
         }
         reader.cancelled={ [weak self] in
             guard let self else{return}
-            self.screenQuestion=nil;self.manual=false;self.notice=self.readingDisplay ? "已取消看屏":"已取消窗口选择"
+            self.screenQuestion=nil;self.notice="已取消看屏"
         }
         reader.snapshot={ [weak self] data in
             guard let self else{return}
             let q=self.screenQuestion
             self.screenQuestion=nil
             let probeCode=self.probe.code
-            self.reset();self.manual=true;self.expand?()
+            self.reset()
             self.analyze(data,target:self.reader.target,ask:q,expected:probeCode)
         }
-        reader.status={ [weak self] on,msg in
-            guard let self=self else{return}
-            self.observing=on;if !msg.isEmpty {self.notice=msg;self.expand?()};self.pending=nil;self.lastHint=""
-            self.hints=HintBudget()
-            if !on {self.watcher.close();self.screenQuestion=nil}
-            if on && !self.manual && self.input.isEmpty {self.fold?()}
-            if !on && !self.manual {
-                self.invalidate(); self.current=nil
-            }
-            self.update?()
-        }
-        reader.frame={ [weak self] revision,data in
-            guard let self,self.canWatch else{return}
-            if self.ongoing != nil {self.pending=(revision,data);return}
-            self.analyze(data,revision:revision)
+        reader.status={ [weak self] _,msg in
+            self?.screenQuestion=nil
+            if !msg.isEmpty {self?.notice=msg}
         }
     }
-    func shutdown(){invalidate();stopVoice();if observing {reader.stop()};watcher.close()}
-    private func drain(){
-        guard let next=pending else{return}
-        pending=nil
-        if canWatch && next.revision==reader.revision {analyze(next.data,revision:next.revision)}
-    }
+    func shutdown(){stopRun();invalidate();stopVoice()}
     func invalidate(){
         deadline?.cancel();deadline=nil
         if let old=requestWorker{
             requestWorker=nil
             DispatchQueue.global().async{old.interruptReply();old.close()}
         }
-        marker.clear();generation+=1;ongoing=nil;working=false;pending=nil
+        marker.clear();generation+=1;working=false
         if screenQuestion != nil {reader.abortPick();screenQuestion=nil;probe.close()}
     }
     func editText(_ value:String){
@@ -185,12 +204,12 @@ final class Assistant:ObservableObject {
         input=value
     }
     func cancelReply(){
-        invalidate();manual=false;notice="";transcript=""
+        invalidate();notice="";transcript=""
     }
-    func reset(){invalidate();answer="";details=false;current=nil;manual=false;notice="";issue="";note="";lastHint="";update?()}
+    func reset(){invalidate();answer="";current=nil;notice="";issue="";update?()}
     func stopVoice(){
         if listening,screenQuestion != nil {cancelWindowChoice()}
-        voice.stop();listening=false;recording=false;spokenReplies=false
+        voice.stop();listening=false;recording=false
         transcript=""
     }
     func dictate(){
@@ -198,10 +217,7 @@ final class Assistant:ObservableObject {
         guard input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
         input="";reset()
         inputLevel=0;voiceStatus="准备中…";listening=true;compact=false;expand?()
-        voice.begin{[weak self] enabled in
-            self?.recording=true
-            self?.spokenReplies=enabled
-        }
+        voice.begin{[weak self] in self?.recording=true}
     }
     static func screenIntent(_ text:String)->Bool {
         let t=text.replacingOccurrences(of:" ",with:"")
@@ -212,64 +228,30 @@ final class Assistant:ObservableObject {
     func cancelWindowChoice(){
         probe.close()
         guard screenQuestion != nil else{return}
-        reader.abortPick();screenQuestion=nil;probe.close();notice="";manual=false
+        reader.abortPick();screenQuestion=nil;probe.close();notice=""
     }
     func tapNotice(){
-        if !probe.code.isEmpty {cancelWindowChoice();notice=""}else if let q=screenQuestion {askWindow(q,display:readingDisplay)}else{notice=""}
-    }
-    enum CaptureScope {case followedWindow,currentDisplay,chooseWindow}
-    static func captureScope(voice:Bool,following:Bool)->CaptureScope {
-        if following {return .followedWindow}
-        return voice ? .currentDisplay:.chooseWindow
-    }
-    func askWindow(_ question:String,display:Bool=false){
-        probe.close();reset();manual=true
-        showReply?("",nil)
-        screenQuestion=question.isEmpty ? "简要解释当前窗口，指出主要内容。":question
-        let scope=Self.captureScope(voice:display,following:observing)
-        readingDisplay=scope == .currentDisplay
-        notice=observing ? "正在读取所选窗口…" : readingDisplay ?
-            (CGPreflightScreenCaptureAccess() ? "正在查看当前屏幕…":"请在系统提示中选择屏幕"):"请选择要看的窗口"
-        expand?()
-        switch scope {
-        case .followedWindow:reader.readCurrent()
-        case .currentDisplay:reader.readDisplay()
-        case .chooseWindow:reader.select(once:true)
+        if notice==Self.accessNotice {
+            if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"){
+                NSWorkspace.shared.open(url)
+            }
+            notice="";return
         }
+        if !probe.code.isEmpty {cancelWindowChoice();notice=""}else if let q=screenQuestion {askWindow(q)}else{notice=""}
+    }
+    func askWindow(_ question:String){
+        probe.close();reset();showReply?("",nil)
+        screenQuestion=question
+        notice="正在查看当前屏幕…"
+        reader.readDisplay()
     }
     private func route(_ question:String){
-        manual=true
+        if let task=skills.first(where:{question=="运行"+$0.name || question=="启动"+$0.name || question=="指导"+$0.name}){
+            launch(task);return
+        }
         if ["打开画板","打开标注","/画板"].contains(question.trimmingCharacters(in:.punctuationCharacters)) || question=="/画板"{annotate?("");return}
-        if Self.screenIntent(question){askWindow(question,display:listening);return}
+        if Self.screenIntent(question){askWindow(question);return}
         analyze(nil,ask:question)
-    }
-    func checkWindow(){
-        guard !observing && !working else{return}
-        stopVoice()
-        reader.select(once:true)
-    }
-    func toggleWatch(){
-        if observing{reader.stop();return}
-        guard !working else{return}
-        guard input.isEmpty else{notice="请先清空输入，再跟随窗口";expand?();return}
-        stopVoice();reset();reader.select(once:false)
-    }
-    func endFollow(){if observing {reader.stop()}}
-    func save(_ skill:Skill){
-        if let i=skills.firstIndex(where:{$0.id==skill.id}){skills[i]=skill}else{skills.append(skill)}
-        selected=skill.id
-        if let data=try? JSONEncoder().encode(skills){UserDefaults.standard.set(data,forKey:"local-skills-v1")}
-        reset()
-    }
-    func start(_ skill:Skill){
-        endFollow();reset();stopVoice();manual=true;current=skill;step=0;expand?();update?()
-    }
-    func next(){
-        guard let f=current else{return}
-        manual=true;endFollow();invalidate()
-        if step+1<f.steps.count{step+=1;issue="";note=""}
-        else{reset();notice="流程完成 · "+f.name}
-        update?()
     }
     func send(){
         let value=input.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -286,83 +268,65 @@ final class Assistant:ObservableObject {
             voice.checkRecognition()
             return
         }
-        if ["停止观察","暂停观察","停止","暂停"].contains(value){if observing{reader.stop()};notice="已停止";update?();return}
+        if ["停止观察","暂停观察","停止","暂停"].contains(value){stopRun();notice="已停止";update?();return}
         route(value)
     }
     func pastePicture(){
-        endFollow();stopVoice();reset()
-        guard let pic=NSImage(pasteboard:.general),let image=pic.cgImage(forProposedRect:nil,context:nil,hints:nil) else {notice="请先复制一张截图";update?();return}
+        stopVoice();if run==nil {reset()}
+        guard let pic=NSImage(pasteboard:.general),let image=pic.cgImage(forProposedRect:nil,context:nil,hints:nil) else {if let run {run.missingScreenshot()}else{notice="请先复制一张截图";update?()};return}
         let scale=min(1,1600/Double(image.width),1400/Double(image.height))
         let w=max(1,Int(Double(image.width)*scale)),h=max(1,Int(Double(image.height)*scale))
         guard let c=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return}
         c.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
         guard let scaled=c.makeImage(),let data=NSBitmapImageRep(cgImage:scaled).representation(using:.jpeg,properties:[.compressionFactor:0.9]) else{return}
+        if let run {run.paste(data);return}
         let question=input.isEmpty ? "简要说明这张截图的主要内容。":input
-        manual=true;input="";analyze(data,ask:question)
+        input="";analyze(data,ask:question)
     }
-    private func analyze(_ image:Data?,revision:Int?=nil,target:MarkTarget?=nil,ask:String?=nil,expected:String=""){
-        let id=generation,watch = revision != nil
-        let voiceTurn=listening && ask != nil
+    private func analyze(_ image:Data?,target:MarkTarget?=nil,ask question:String?,expected:String=""){
         // The checker needs no attachment paths, action IDs, notes, or step instructions.
-        let list:[[String:Any]]=skills.map{ skill in
+        let id=generation,source=skills
+        let list:[[String:Any]]=source.map{ skill in
             ["name":skill.name,"keys":skill.keys,
              "steps":skill.steps.map{["fields":$0.fields,"guide":$0.guide]}]
         }
-        let question=ask ?? ""
-        var req:[String:Any]=["flows":list,"text":question]
-        if !watch && ask != nil {
-            req["manual"]=true
-            if image==nil {req["history"]=history}
-        }
+        let question=question ?? ""
+        var req:[String:Any]=["flows":list,"text":question,"manual":true]
+        if image==nil {req["history"]=history}
         if let image=image{req["jpeg"]=image.base64EncodedString()}
         guard let payload=try? JSONSerialization.data(withJSONObject:req) else{return}
-        ongoing=id;working = !watch
+        working=true
         let receive:(Finding?)->Void={ [weak self] result in
             guard let self,self.generation==id else{return}
             self.deadline?.cancel();self.deadline=nil
             self.requestWorker?.close();self.requestWorker=nil
-            self.ongoing=nil
             self.working=false
-            if let revision {
-                defer {self.drain()}
-                guard self.canWatch, revision==self.reader.revision else{return}
-                guard let result,result.state != "failed" else{
-                    self.reader.stop("观察已暂停，本机识别失败")
-                    return
+            if result?.state=="matched",source != self.skills {
+                self.notice="技能已更新，请重新检查";return
+            }
+            if let r=result,r.state=="chat",let text=r.answer,!text.isEmpty {
+                self.answer=text
+                var anchor:CGRect?
+                if let target,let box=r.box {anchor=self.marker.show(box,on:target,others:r.others ?? [])}
+                self.showReply?(text,anchor)
+                if !expected.isEmpty {
+                    let ok=r.via=="gemma4-vision" && text.contains(expected)
+                    let count=String(self.marker.boxes.count)
+                    let found=(r.box==nil ? 0:1)+(r.others?.count ?? 0)
+                    let detail=ok ? "编号 "+expected+" 一致":String(text.prefix(14))
+                    let info=target==nil ? "无窗口位置":self.marker.problem
+                    let status=info.isEmpty ? count+" 框 "+String(self.marker.arrowCount)+" 箭头":info+" "+String(found)
+                    self.notice=detail+" · "+status
                 }
-                self.reader.acknowledge(revision)
-                self.present(result,watch:true,target:self.reader.target)
-            } else {
-                if let r=result,r.state=="chat",let text=r.answer,!text.isEmpty {
-                    self.answer=text
-                    var anchor:CGRect?
-                    if let target,let box=r.box {anchor=self.marker.show(box,on:target,others:r.others ?? [])}
-                    self.showReply?(text,anchor)
-                    if !expected.isEmpty {
-                        let ok=r.via=="gemma4-vision" && text.contains(expected)
-                        let count=String(self.marker.boxes.count)
-                        let found=(r.box==nil ? 0:1)+(r.others?.count ?? 0)
-                        let detail=ok ? "编号 "+expected+" 一致":String(text.prefix(14))
-                        let info=target==nil ? "无窗口位置":self.marker.problem
-                        let status=info.isEmpty ? count+" 框 "+String(self.marker.arrowCount)+" 箭头":info+" "+String(found)
-                        self.notice=detail+" · "+status
-                    }
-                    self.manual=false
-                    if r.via=="gemma4",image==nil {
-                        self.history.append([question,text])
-                        self.history=Array(self.history.suffix(3))
-                    }
-                    self.update?()
-                }else{
-                    self.present(result,watch:false,target:target)
+                if r.via=="gemma4",image==nil {
+                    self.history.append([question,text])
+                    self.history=Array(self.history.suffix(3))
                 }
-                if voiceTurn && self.listening {
-                    let suggestion=self.issue.isEmpty ? self.item?.instruction : "请补充"+self.issue
-                    self.voice.speak(self.answer.isEmpty ? (suggestion ?? self.notice) : self.answer)
-                }
+                self.update?()
+            }else{
+                self.present(result,target:target)
             }
         }
-        if watch {watcher.submit(payload,completion:receive);return}
         // A stalled helper never owns the next turn's input or queue.
         let worker=LocalChecker()
         requestWorker=worker
@@ -374,40 +338,23 @@ final class Assistant:ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+22,execute:timer)
         worker.submit(payload,completion:receive)
     }
-    private func present(_ result:Finding?,watch:Bool,target:MarkTarget?) {
+    private func present(_ result:Finding?,target:MarkTarget?) {
         if let f=result,let i=f.i,let j=f.at,skills.indices.contains(i),skills[i].steps.indices.contains(j) {
-            let hint=skills[i].id.uuidString+":"+String(j)+":"+(f.key ?? "")
-            if watch && lastHint==hint {return}
-            let surface = !watch || hints.allow(hint,at:ProcessInfo.processInfo.systemUptime)
-            lastHint=hint
-            if watch && !surface && compact {current=nil;return}
-            current=skills[i];step=j;issue=f.key ?? "";note=f.note ?? "";notice=""
-            if surface,let target,let box=f.box,!issue.isEmpty,let rect=marker.show(box,on:target){
+            current=skills[i];step=j;issue=f.key ?? "";notice=""
+            if let target,let box=f.box,!issue.isEmpty,let rect=marker.show(box,on:target){
                 showReply?("请核对"+issue+"。"+(item?.desc ?? ""),rect)
             }
         }else{
             marker.clear()
-            if watch && current != nil {compact=true}
-            current=nil;lastHint=""
+            current=nil
             switch result?.state {
-            case "none":notice=watch ? "" : "没有匹配的技能，点右侧菜单选择"
-            case "paused":notice=watch ? "" : "已暂停，未启动流程。"
-            case "tie":notice=watch ? "" : "匹配到多个技能，点右侧菜单选择"
+            case "none":notice="没有匹配的技能，点右侧菜单选择"
+            case "paused":notice="已暂停，未启动流程。"
+            case "tie":notice="匹配到多个技能，点右侧菜单选择"
             default:notice="本地工具未响应，请重新尝试。"
             }
         }
         update?()
     }
     static func request(_ data:Data)->Finding? {LocalChecker.once(data)}
-    func quicker(){
-        guard let a=item?.action.trimmingCharacters(in:.whitespacesAndNewlines),!a.isEmpty,
-              let code=a.addingPercentEncoding(withAllowedCharacters:CharacterSet.alphanumerics.union(CharacterSet(charactersIn:"-_."))),
-              let url=URL(string:"quicker:runaction:"+code),
-              let target=NSWorkspace.shared.urlForApplication(toOpen:url) else{
-            notice="未找到支持 Quicker 协议的应用";update?();return
-        }
-        let dialog=NSAlert();dialog.messageText="运行 Quicker 动作？";dialog.informativeText=target.lastPathComponent+" · "+a
-        dialog.addButton(withTitle:"取消");dialog.addButton(withTitle:"运行")
-        if dialog.runModal() == .alertSecondButtonReturn {NSWorkspace.shared.open(url)}
-    }
 }

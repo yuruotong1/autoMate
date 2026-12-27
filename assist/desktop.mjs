@@ -1,4 +1,4 @@
-import {reply as chatReply} from './chat.mjs'
+import {reply as chatReply,checkStep} from './chat.mjs'
 import readline from 'node:readline'
 import {hub} from './hub.mjs'
 import {DEFAULTS} from '../studio-model.mjs'
@@ -9,7 +9,12 @@ const router=embedded?await import('./router/local.mjs'):null
 const m=await hub()
 let current
 process.on('SIGINT',()=>current?.abort())
-async function respond({text='',jpeg,flows=DEFAULTS,selected,manual=false,history=[]}){
+async function respond({text='',jpeg,skillDocument,flows=DEFAULTS,selected,manual=false,history=[]}){
+ if(manual===true && typeof skillDocument==='string'){
+   if(!skillDocument.trim() || typeof text!=='string' || !text.trim() ||
+      (jpeg && (!jpeg.startsWith('/9j/') || jpeg.length>5300000)))return {state:'failed'}
+   return chatReply('技能资料开始\n'+skillDocument+'\n技能资料结束\n用户问题：'+text,[],current.signal,jpeg,true)
+ }
  let rows
  if(jpeg){
   rows=await m.call('window_text',{jpeg}).catch(()=>[])
@@ -79,7 +84,8 @@ for await(const line of lines){
  current=new AbortController()
  try{
    const req=JSON.parse(line)
-   reply=req.defaults?{flows:DEFAULTS}:await respond(req)
+   if(req.stepRun!==undefined)reply=await checkStep(req,m,current.signal)
+   else reply=req.defaults?{flows:DEFAULTS}:await respond(req)
  }catch{reply={state:'failed'}}
  current=null
  console.log(JSON.stringify(reply))

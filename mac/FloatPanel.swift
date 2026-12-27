@@ -6,10 +6,10 @@ final class FloatPanel:NSPanel {
     override var canBecomeMain:Bool {false}
     override var canBecomeKey:Bool {true}
 
-    var openMenu:(()->Void)?
+    var contextMenuAction:(()->Void)?
     override func sendEvent(_ event:NSEvent){
         if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)){
-            openMenu?()
+            contextMenuAction?()
             return
         }
         super.sendEvent(event)
@@ -20,7 +20,6 @@ final class FloatPanel:NSPanel {
         host.frame=NSRect(origin:.zero,size:model.miniSize)
         let panel=FloatPanel(contentRect:host.frame,styleMask:[.borderless,.nonactivatingPanel],
                              backing:.buffered,defer:false)
-        panel.openMenu=showMenu
         panel.contentView=host
         panel.isOpaque=false
         panel.backgroundColor = .clear

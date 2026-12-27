@@ -165,6 +165,11 @@ final class DesktopBoard:NSObject,NSWindowDelegate {
     private func closeNote(){dismiss();closedByUser?()}
     var marker:Marker?
     var drawing:Bool {canvas != nil}
+    func isReplyWindow(_ window:NSWindow?)->Bool {window != nil && window === bubble}
+    var replyResigned:(()->Void)?
+    func windowDidResignKey(_ notification:Notification){
+        if isReplyWindow(notification.object as? NSWindow) {replyResigned?()}
+    }
     func clear(){endDrawing();dismiss()}
     func dismiss(){marker?.clear();removeNote()}
     private func removeNote(){

@@ -98,6 +98,34 @@ sampler.queue.sync {sampler.accept(testFrame)}
 precondition(ready.wait(timeout:.now()+4) == .success)
 sampler.stop()
 print("PASS single static frame delivered via timer")
+// The live guide hides stale rings on motion, before the next OCR pass.
+// Returning to a previous page still needs a frame to restore its ring.
+do {
+    let desktop=WindowSampler(desktop:true)
+    let sent=DispatchSemaphore(value:0)
+    var changes=0,frames=[Data]()
+    desktop.changing={changes+=1}
+    desktop.output={_,data in frames.append(data);sent.signal()}
+    desktop.queue.sync {desktop.seed(testFrame)}
+    precondition(sent.wait(timeout:.now()+4) == .success)
+    let moved=image(lines,offset:30)
+    desktop.queue.sync {
+        desktop.accept(testFrame)
+        precondition(changes==0)
+        desktop.accept(moved)
+        precondition(changes==1)
+        desktop.accept(testFrame)
+    }
+    precondition(sent.wait(timeout:.now()+5) == .success)
+    desktop.queue.sync {
+        precondition(frames.count==2 && frames[0]==frames[1])
+        desktop.accept(moved)
+    }
+    desktop.stop()
+    desktop.queue.sync {precondition(changes==2)}
+    precondition(sent.wait(timeout:.now()+3.3) == .timedOut)
+    print("PASS display seed, immediate ring invalidation, redraw and cancel")
+}
 let session=LocalChecker(idleTimeout:0.5)
 let samples=try! Data(contentsOf:Bundle.main.resourceURL!.appendingPathComponent("samples.json"))
 let flows=try! JSONSerialization.jsonObject(with:samples)

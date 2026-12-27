@@ -20,6 +20,8 @@ zip="$out/$archive"
 /usr/bin/ditto -x -k "$zip" "$stage"
 copy="$stage/桐木.app"
 codesign --verify --deep --strict "$copy"
+"$copy/Contents/MacOS/Tongmu" --test-guidance
+"$copy/Contents/MacOS/Tongmu" --test-writing "$PWD/tests/writing-sample.json"
 (
  cd "$stage"
  export PATH=/usr/bin:/bin

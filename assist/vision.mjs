@@ -32,9 +32,31 @@ function size(bytes){
  }
  throw Error('invalid image')
 }
+
+// Forms often have several radio buttons on one OCR line. Only split at
+// visible gaps or a distinct option marker. Keep the real glyph coordinates.
+function labelsOf(line,w,h){
+ const labels=[]
+ const {y0,y1}=line.bbox
+ let group=[]
+ function flush(){
+   if(!group.length)return
+   const left=Math.min(...group.map(a=>a.bbox.x0)),right=Math.max(...group.map(a=>a.bbox.x1))
+   labels.push({text:group.map(a=>a.text).join(''),box:[left/w,y0/h,(right-left)/w,(y1-y0)/h],
+     confidence:group.reduce((s,a)=>s+a.confidence,0)/group.length/100})
+   group=[]
+ }
+ for(const word of line.words??[]){
+   const marker=/^[○◯●□■☑✓✔◉☐”]$/u.test(word.text)
+   if(marker||group.length&&word.bbox.x0-group.at(-1).bbox.x1>(y1-y0)*0.75)flush()
+   if(!marker)group.push(word)
+ }
+ flush()
+ return labels
+}
 const api = new McpServer({name:'lark-window',version:'0.1.0'})
 const reply=value=>({content:[{type:'text',text:JSON.stringify(value)}]})
-api.registerTool('window_text',{description:'识别单帧中文与画面坐标',inputSchema:{jpeg:z.string().max(5300000)}},async({jpeg})=>{
+api.registerTool('window_text',{description:'识别单帧中文与画面坐标',inputSchema:{jpeg:z.string().max(5300000),labels:z.boolean().optional()}},async({jpeg,labels})=>{
  const data=Buffer.from(jpeg,'base64')
  if(!data.length||data.length>4000000)throw Error('bad image')
  const [w,h]=size(data)
@@ -45,7 +67,10 @@ api.registerTool('window_text',{description:'识别单帧中文与画面坐标',
  for(const b of result.data.blocks||[])for(const p of b.paragraphs)for(const line of p.lines){
    const {x0,y0,x1,y1}=line.bbox
    const text=line.text.trim().replace(/(?<=[一-龥]) +(?=[一-龥])/g,'').slice(0,500)
-   if(text&&rows.length<200)rows.push({text,box:[x0/w,y0/h,(x1-x0)/w,(y1-y0)/h],confidence:line.confidence/100})
+   if(!text||rows.length>=200)continue
+   const row={text,box:[x0/w,y0/h,(x1-x0)/w,(y1-y0)/h],confidence:line.confidence/100}
+   if(labels)row.labels=labelsOf(line,w,h)
+   rows.push(row)
  }
  // OCR may return two vertical columns for a key/value form.
  const aligned=[]
@@ -57,6 +82,7 @@ api.registerTool('window_text',{description:'识别单帧中文与画面坐标',
        Math.abs(t+h/2-y-height/2)<Math.min(h,height)*0.45
    })
    if(prev){
+     if(labels)prev.labels.push(...r.labels)
      prev.text=(prev.text+r.text).slice(0,500)
      prev.box[2]=x+width-prev.box[0]
      prev.confidence=Math.min(prev.confidence,r.confidence)

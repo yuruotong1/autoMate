@@ -27,6 +27,7 @@ jobs:
         run: |
           npm ci --prefix assist --ignore-scripts --no-audit --no-fund
           npm test --prefix assist
+          node --test tests/steps.mjs
           python3 -m unittest discover -s tests -p 'test_updates.py' -v
           for script in mac/*.sh tests/*.sh; do bash -n "$script"; done
       - name: Create disposable test key
