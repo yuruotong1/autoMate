@@ -421,6 +421,42 @@ if CommandLine.arguments.contains("--test-voice"){
     model.showReply={text,_ in displayed=text}
     model.listening=true;model.compact=false;model.recording=true
     func wait(_ seconds:Double){RunLoop.main.run(until:Date().addingTimeInterval(seconds))}
+    if !LocalChecker.hasModel {
+        func testCommands() {
+            let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer {try? FileManager.default.removeItem(at:dir)}
+            let center=WorkCenter(model:model,store:dir.appendingPathComponent("test.json"))
+            let now=Date()
+            var tasks=0,work=0
+            model.taskRequest={center.captureTask($0,now:now)}
+            model.showTasks={tasks+=1}
+            model.openWork={work+=1}
+            func until(_ done:()->Bool) {
+                let limit=Date().addingTimeInterval(5)
+                while !done() && Date()<limit {wait(0.03)}
+                precondition(done() && !model.working)
+            }
+            model.voice.hear("十分钟后提醒我")
+            model.voice.hear("十分钟后提醒我跟进回信")
+            until {displayed.contains("已记下")}
+            precondition(center.ledger.todos.count==1 && center.ledger.todos.first?.due==now.addingTimeInterval(600))
+            model.voice.hear("十分钟后提醒我跟进回信")
+            until {displayed.contains("已经记过")}
+            model.voice.hear("查看待办")
+            until {tasks==1}
+            model.voice.hear("打开工作台。")
+            until {work==1}
+            precondition(model.listening && center.ledger.todos.count==1)
+            model.voice.hear("停止监听。")
+            until {!model.listening}
+            model.listening=true;model.voice.hear("帮我记一下取消的任务");model.stopVoice();wait(1.1)
+            precondition(!model.listening && center.ledger.todos.count==1)
+            model.shutdown()
+        }
+        testCommands()
+        print("PASS offline simulated voice reminders, duplicate prevention, navigation, stop and cancellation")
+        exit(0)
+    }
     func answer(_ pattern:String){
         let limit=Date().addingTimeInterval(27)
         while model.working && Date()<limit {wait(0.03)}

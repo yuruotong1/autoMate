@@ -140,20 +140,28 @@ The script builds the native panel, bundles Node and the local MCP tools, signs 
 
 ### 独立内测包
 
-在 Apple Silicon Mac 的仓库根目录运行 `bash mac/beta.sh`。使用已纳入 Git 的源文件在临时目录构建，下载并校验固定版本的 Node.js，按锁文件安装依赖，附上运行时许可和依赖清单。脚本将压缩包解开，在没有外部 Node 的环境中复测，成功后打印 `assist/.build/beta.*/` 下的输出目录。压缩包与 SHA256 校验文本均留在本地。
+在 Apple 芯片的 Mac 上安装 Xcode 命令行工具，在仓库根目录运行 `bash mac/beta.sh`。构建使用已纳入 Git 的工作区文件、校验过的 Node.js 和锁文件中的运行依赖。安装盘的 Finder 布局在临时 Python 环境中生成，依赖按版本和哈希校验。成功后在输出的 `assist/.build/beta.*/` 目录运行 `shasum -a 256 -c SHA256.txt`，核对安装盘、应用压缩包和试用材料。
 
-此构建使用本机临时签名，未使用 Developer ID，也未公证。它包含核对规则、OCR 和本地工作台，不带个人资料、语义路由权重或生成式聊天模型。无模型时，写作页显示本章待补项，场景编辑器隐藏模型问答入口。已有用户偏好和项目记录仍由同一个应用标识读取。不要同时运行两个版本。
+安装盘和应用压缩包包含同一份桐木，任选其一。打开安装盘，将桐木拖到「应用程序」，推出安装盘后从「应用程序」启动。更新时先退出旧版，在原位置替换。项目和偏好保存在应用包外。构建和解包验证使用的临时应用会在脚本退出时清理。
+
+内测包只有本机临时签名，尚未公证，其他 Mac 可能阻止打开。包内含核对规则、OCR 和本地工作台，排除个人资料、语义路由权重和生成式聊天模型。可以说「打开工作台」「十分钟后提醒我检查版本」或「查看待办」。写作页显示本章待补项，场景编辑器隐藏模型问答入口。
+
+### 公开分发前
+
+- `bash mac/release.sh --check` 仅检查本机工具、有效的 Developer ID Application 证书及私钥和钥匙串配置名称。存在多个有效身份时通过 `TONGMU_SIGN_ID` 指定证书指纹。`TONGMU_NOTARY_PROFILE` 填已有 notarytool 钥匙串配置的名称。本地检查不验证远程凭据。
+- 仅在获准向 Apple 发送安装包后运行 `bash mac/release.sh --notarize`。脚本从已提交的代码构建，分别为内置 Node 和主程序签名，提交应用进行公证。通过后装订票据，再生成和公证已签名的安装盘。脚本不会发布到 GitHub。超时先按本地 `notary.*/` 目录里的任务 ID 查询结果。
+- 公开发布前还需在另一台 Mac 上从实际下载的文件验证首次启动和升级。[Apple 软件分发指南](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)和[公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ## 离线测试构建
 
 在支持的 Mac 上，解压后打开桐木即可。无须安装推理环境，无需登录。语音使用系统听写，屏幕图像由 Tesseract 转成文字。内置的 BGE 只负责中文语义匹配。试试输入「帮我看看散会后谁负责，哪天交」。目前语义匹配仅覆盖两条预设技能，改动技能集合时回退到关键词。普通构建不含聊天模型。
 
-本地对话测试版可在构建前将环境变量 `LITERT_LIB` 指向 LiteRT-LM 0.21.0 的 arm64 动态库。本机开发可在签名前将已有的 `gemma-4-E2B-it.litertlm` 放在应用包的 `Contents/Resources/` 下，或在签名后放在应用同级目录或 `~/Library/Application Support/桐木/Models/`。不要把带权重的本地测试包当作发布包。普通对话接收主动提交的文字和最多三轮简短历史。主动问图会单独传入当次截图与 OCR 参考文字，不拼接历史，也不把图像对话放入历史。模型不接收原始麦克风音频。缺少模型时只提供简单问候与技能提示。运行 `node tests/dialog.mjs "$APP" --live` 检查本地模型，再用 `"$APP/Contents/MacOS/Tongmu" --test-voice` 回放模拟识别结果，不会开启麦克风、扬声器或抓屏。运行 `"$APP/Contents/MacOS/Tongmu" --test-skill-ai` 可用临时文档和应用图标检查多步骤图文问答。
+本地对话测试版可在构建前将环境变量 `LITERT_LIB` 指向 LiteRT-LM 0.21.0 的 arm64 动态库。本机开发可在签名前将已有的 `gemma-4-E2B-it.litertlm` 放在应用包的 `Contents/Resources/` 下，或在签名后放在应用同级目录或 `~/Library/Application Support/桐木/Models/`。不要把带权重的本地测试包当作发布包。普通对话接收主动提交的文字和最多三轮简短历史。主动问图会单独传入当次截图与 OCR 参考文字，不拼接历史，也不把图像对话放入历史。模型不接收原始麦克风音频。缺少模型时仍支持本地核对、记录待办和打开工作台。运行 `node tests/dialog.mjs "$APP" --live` 检查本地模型，再用 `"$APP/Contents/MacOS/Tongmu" --test-voice` 回放模拟识别结果，不会开启麦克风、扬声器或抓屏。运行 `"$APP/Contents/MacOS/Tongmu" --test-skill-ai` 可用临时文档和应用图标检查多步骤图文问答。
 
 ### 桌面验收
 
 1. 在悬浮窗粘贴「你好」并回车，确认回答保留。再逐键输入 `6-3`，点箭头，确认可以继续输入。空输入按回车不清除回答。
-2. 点击麦克风，检查系统权限提示和「在听」状态。点方块后应恢复输入框。输入 `/语音自检`，本地合成语音「请问三加五等于几」送入系统识别器，核对转写及回答。自检不打开麦克风，也不测试外放。
+2. 点击麦克风，检查系统权限提示和「在听」状态。点方块后应恢复输入框。输入 `/语音自检`，本地合成语音「请问三加五等于几」送入系统识别器，核对转写，有本地模型时再核对回答。自检不打开麦克风，也不测试外放。
 3. 输入 `/收音自检`，看到提示后对着麦克风说「三加五等于几」。识别到算式或超时后自动结束，全程不外放。
 4. 验收真人对话时，在安静环境中说完一句，停顿后不点停止，确认回答以文字显示且没有播报。接着说下一句，检查是否能连续提问。按 Esc 后确认麦克风已释放。
 
@@ -165,7 +173,7 @@ node assist/router/pack.mjs "$MODEL_DIR" "$ORT_WEB_DIR" "$TOKENIZERS_DIR" "$NOTI
 bash mac/package.sh
 ```
 
-打包会在新的 release 子目录构建 App 和 ZIP，将 ZIP 解压到隔离目录进行检查。通过后再使用。仅为本地预览，未公证。发布前必须复核模型转换版本、分词器和依赖的许可与声明。共享推理模块使用单线程 WebAssembly，宿主需提供本地资源读取接口，桌面窗口、音频与权限交互仍需逐平台实现。只有 Apple Silicon Mac 通过本地测试。
+脚本在临时目录构建并解包检查，通过后仅在新的 release 子目录保留 ZIP。仅为本地预览，未公证。发布前必须复核模型转换版本、分词器和依赖的许可与声明。共享推理模块使用单线程 WebAssembly，宿主需提供本地资源读取接口，桌面窗口、音频与权限交互仍需逐平台实现。只有 Apple Silicon Mac 通过本地测试。
 
 ## Optional Python tool
 

@@ -256,6 +256,9 @@ final class Assistant:ObservableObject {
         if ["停止观察","暂停观察","停止跟随","停止跟随文档","停止","暂停"].contains(clean){
             endFollowing?();stopRun();notice="已停止";update?();return
         }
+        if ["打开工作台","工作台","回到工作台","查看工作台"].contains(clean),let openWork {
+            openWork();return
+        }
         if ["打开待办","我的待办","查看待办","看看待办","待办列表","看看我的待办"].contains(clean),let showTasks {
             showTasks();return
         }

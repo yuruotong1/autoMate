@@ -28,7 +28,7 @@ export async function reply(text,history,signal,jpeg,skill=false){
  if(!model||!existsSync(helper)){
   if(skill)return basic('当前版本支持按场景核对字段。请打开工作台，选择文件或粘贴正文。')
   if(/^(你好呀?|您好|嗨|哈喽|在吗|hi|hello)[！!？?。\s]*$/i.test(text.trim()))return basic('你好，我是桐木。可以帮你检查会议纪要和测试记录。')
-  return basic('可以输入「检查测试记录」或「检查会议纪要」。要核对文档或跟进待办，请打开左侧的工作台。')
+  return basic('说「打开工作台」核对文件，或直接交代「明天下午三点提醒我跟进报告」。')
  }
  if(skill && Buffer.byteLength(text)>20000)return basic('资料过长，请分成几个技能后再问。')
  if(!skill && text.length>(jpeg?1400:650))return basic('这段话有点长，请分段发给我。')

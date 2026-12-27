@@ -99,7 +99,7 @@ struct Mini:View {
                     }.accessibilityLabel("麦克风音量 \(model.inputLevel) / 5")
                 }
             }
-            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : (LocalChecker.hasModel ? "说话或输入":"例如：检查测试记录")
+            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : (LocalChecker.hasModel ? "说话或输入":"明天提醒我交材料")
             TextField("",text:Binding(get:{model.input},set:{model.editText($0)}),
                       prompt:Text(hint).foregroundColor(model.listening ? green:.black.opacity(0.5)))
                 .accessibilityLabel("输入任务").font(.system(size:14,weight:.medium))

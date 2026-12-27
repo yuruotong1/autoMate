@@ -5,15 +5,26 @@ cd "$(dirname "$0")/.."
 : "${EMBEDDED_ROUTER:?Set EMBEDDED_ROUTER to the output of assist/router/pack.mjs}"
 export EMBEDDED_ROUTER
 mkdir -p assist/.build
-out=$(mktemp -d "$PWD/assist/.build/release.XXXXXX")
-stage=$(mktemp -d "${TMPDIR:-/tmp}/tongmu-check.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
-app="$out/桐木.app"
-zip="$out/桐木-Mac-arm64.zip"
+tmp=$(mktemp -d "$PWD/assist/.build/router-check.XXXXXX")
+stage="$tmp/unpacked"
+app="$tmp/桐木.app"
+copy="$stage/桐木.app"
+cleanup() {
+    local registry=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    local candidate
+    for candidate in "$app" "$copy"; do
+        if [[ -x "$registry" && -d "$candidate" ]]; then
+            "$registry" -u "$candidate" >/dev/null 2>&1 || true
+        fi
+    done
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+mkdir "$stage"
+zip="$tmp/桐木-Mac-arm64.zip"
 bash mac/build.sh "$app"
 /usr/bin/ditto -c -k --keepParent --norsrc --noextattr --noacl "$app" "$zip"
 /usr/bin/ditto -x -k "$zip" "$stage"
-copy="$stage/桐木.app"
 codesign --verify --deep --strict "$copy"
 (
  cd "$stage"
@@ -32,4 +43,6 @@ console.log('PASS unpacked model, no external Node or Python')
 JS
 )
 bash tests/watch.sh "$copy"
-du -sh "$app" "$zip"
+out=$(mktemp -d "$PWD/assist/.build/release.XXXXXX")
+mv "$zip" "$out/"
+du -sh "$out/桐木-Mac-arm64.zip"
