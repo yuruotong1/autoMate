@@ -497,6 +497,30 @@ private struct OpenReview:View {
 private struct FirstReview:View {
     @ViewState private var revised=false
     @ViewState private var expanded=false
+    private func exampleRow(_ example:WorkExample,_ n:Int)->some View {
+        let issue=example.report.issues.first{$0.line==n}
+        return HStack(alignment:.top,spacing:12){
+            Image(systemName:issue==nil ? "checkmark.circle.fill":"exclamationmark.circle")
+                .font(.title3).foregroundStyle(issue==nil ? pine:amber).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:4){
+                Text(example.rows[n-1]).fontWeight(.medium)
+                if let issue {
+                    Text(issue.message).font(.callout).foregroundStyle(amber)
+                }
+            }
+            Spacer()
+            Text("第 "+String(n)+" 行").font(.caption).foregroundStyle(muted)
+        }.frame(minHeight:37,alignment:.top)
+    }
+    private func disclosure(_ example:WorkExample)->some View {
+        let review=example.report
+        let status=review.issues.isEmpty ? "已核对 "+String(review.checked)+" 项":String(review.issues.count)+" 项待核对"
+        let label=status+(expanded ? " · 收起全文":" · 查看全文")
+        return DisclosureGroup(isExpanded:$expanded){
+            Text(example.rows.joined(separator:"\n")).lineSpacing(3).textSelection(.enabled)
+                .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
+        }label:{Text(label).foregroundStyle(pine)}
+    }
     var body:some View {
         let example=WorkExample(revised:revised)
         VStack(alignment:.leading,spacing:20){
@@ -518,26 +542,9 @@ private struct FirstReview:View {
                 }
                 Divider()
                 ForEach([5,6],id:\.self){n in
-                    let issue=example.report.issues.first{$0.line==n}
-                    HStack(alignment:.top,spacing:12){
-                        Image(systemName:issue==nil ? "checkmark.circle.fill":"exclamationmark.circle")
-                            .font(.title3).foregroundStyle(issue==nil ? pine:amber).accessibilityHidden(true)
-                        VStack(alignment:.leading,spacing:4){
-                            Text(example.rows[n-1]).fontWeight(.medium)
-                            if let issue {
-                                Text(issue.message).font(.callout).foregroundStyle(amber)
-                            }
-                        }
-                        Spacer()
-                        Text("第 "+String(n)+" 行").font(.caption).foregroundStyle(muted)
-                    }.frame(minHeight:37,alignment:.top)
+                    exampleRow(example,n)
                 }
-                DisclosureGroup(isExpanded:$expanded){
-                    Text(example.rows.joined(separator:"\n")).lineSpacing(3).textSelection(.enabled)
-                        .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
-                }label:{
-                    Text((example.report.issues.isEmpty ? "已核对 "+String(example.report.checked)+" 项":String(example.report.issues.count)+" 项待核对")+(expanded ? " · 收起全文":" · 查看全文")).foregroundStyle(pine)
-                }
+                disclosure(example)
             }.padding(18).background(pine.opacity(0.045),in:RoundedRectangle(cornerRadius:14))
                 .overlay(RoundedRectangle(cornerRadius:14).stroke(line))
         }.padding(.bottom,4)
