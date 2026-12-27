@@ -9,6 +9,7 @@ final class Desk:NSObject,NSApplicationDelegate{
     var status:NSStatusItem!
     var key:HotKey?
     let model=Assistant()
+    let updates=AppUpdates()
     var draft=Skill(),msg="",dirty=false
     var sizing:AnyCancellable?
     var installed=false
@@ -19,6 +20,8 @@ final class Desk:NSObject,NSApplicationDelegate{
         let item=NSMenuItem();menu.addItem(item)
         let appmenu=NSMenu();item.submenu=appmenu
         appmenu.addItem(withTitle:"技能库",action:#selector(edit),keyEquivalent:",").target=self
+        updates.addItems(to:appmenu)
+        appmenu.addItem(.separator())
         appmenu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let editItem=NSMenuItem();menu.addItem(editItem)
         let em=NSMenu(title:"编辑");editItem.submenu=em
@@ -66,6 +69,7 @@ final class Desk:NSObject,NSApplicationDelegate{
         }
         if !installed{model.notice="快捷键被占用，请点菜单栏的桐木图标"}
         show(passive:true)
+        updates.start()
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
     func resize(){
@@ -165,6 +169,9 @@ final class Desk:NSObject,NSApplicationDelegate{
         add("清空对话",#selector(clearConversation))
         if !tray && !model.compact {add("收起",#selector(foldPanel))}
         if tray {add(panel.isVisible ? "隐藏助手":"显示助手",#selector(visibility))}
+        menu.addItem(.separator())
+        updates.addItems(to:menu)
+        menu.addItem(.separator())
         add("退出桐木",#selector(NSApplication.terminate(_:)))
         menu.items.last?.target=NSApp
         return menu
@@ -185,9 +192,29 @@ final class Desk:NSObject,NSApplicationDelegate{
             actions(tray:true).popUp(positioning:nil,at:NSPoint(x:0,y:button.bounds.minY),in:button)
         }
     }
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
+        if model.savingSkill {
+            let alert=NSAlert();alert.messageText="技能正在保存，请稍后再退出或安装更新"
+            NSApp.activate(ignoringOtherApps:true);alert.runModal()
+            return .terminateCancel
+        }
+        guard dirty else{return .terminateNow}
+        let alert=NSAlert();alert.messageText="技能还有未保存的改动"
+        alert.informativeText="退出或安装更新会丢弃这些改动。可以先返回技能库保存。"
+        alert.addButton(withTitle:"返回编辑");alert.addButton(withTitle:"放弃并退出")
+        NSApp.activate(ignoringOtherApps:true)
+        if alert.runModal() == .alertFirstButtonReturn {edit();return .terminateCancel}
+        return .terminateNow
+    }
     func applicationWillTerminate(_ note:Notification){key=nil;model.shutdown();StepClipboard.shared.clean()}
 }
 // Exercise real packaged chat from synthetic partials without starting audio.
+if CommandLine.arguments.contains("--test-updater"){
+    let application=NSApplication.shared
+    application.setActivationPolicy(.accessory)
+    AppUpdates().testReleaseConfiguration()
+    exit(0)
+}
 if CommandLine.arguments.contains("--test-voice"){
     let model=Assistant()
     model.listening=true;model.compact=false;model.recording=true

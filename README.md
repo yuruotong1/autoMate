@@ -28,7 +28,7 @@ A small, local macOS workflow assistant. Click the floating icon, type a task, a
 
 ## Build and test
 
-Use an Apple Silicon Mac with Swift 6 command line tools, macOS 14+ SDK features, native arm64 Node.js 22+ and npm. Run from the repository root.
+Use an Apple Silicon Mac with Swift 6 command line tools, macOS 14+ SDK features, native arm64 Node.js 24+, npm and Python 3. Run from the repository root.
 
 ```sh
 (cd assist && npm ci --ignore-scripts && npm test)
@@ -37,7 +37,40 @@ bash tests/watch.sh  # synthetic frames, no capture permissions needed
 open "assist/.build/桐木.app"
 ```
 
-The script builds the native panel, bundles Node and the local MCP tools, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. It does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
+The script builds the native panel, bundles Node, the local MCP tools and Sparkle 2.11.1, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. Sparkle is fetched from its official release with a pinned SHA-256 checksum. The script does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
+
+## 云端开发与试用版更新
+
+代码可以一直在云端改。GitHub Actions 的 `Desktop checks` 会在 Apple Silicon Mac 上编译、解压验收，并用一次性密钥检查更新包和更新说明的签名。普通提交和 PR 都不会发布给试用设备。
+
+Actions 不上传安装包产物，也不建立 npm 缓存。`Clean Actions storage` 会在构建结束后和每天清理：临时产物最多保留 1 天，已完成的运行记录保留 7 天，7 天未使用的旧缓存也会删除。供设备更新的安装包保存在 Releases，清理工作流不会删除它们。
+
+首次配置时，在装有 Node.js 和已登录 GitHub CLI 的云端运行一次：
+
+```sh
+bash mac/setup-updates.sh
+```
+
+它会建立本项目的更新签名密钥，将私钥保存为仓库 secret `SPARKLE_PRIVATE_KEY`，公钥保存为仓库 variable `SPARKLE_PUBLIC_KEY`。私钥备份留在 `~/.config/automate/sparkle-ed25519.key`，不要提交到 Git。已有配置时脚本会停止，不会换掉旧设备信任的密钥。没有配置密钥的本地构建仍可运行，点「检查更新」会说明需要安装发布版。
+
+调试完成后，到 Actions → `Publish desktop preview` → `Run workflow`，选择要分发的代码分支，填写改动说明。版本号可留空使用 `mac/Info.plist` 的值，也可填写如 `0.4.6`；构建编号自动递增。同一个版本号可以多次发布试用构建。也可以在云端执行：
+
+```sh
+gh workflow run desktop-release.yml --ref master -f version=0.4.5 -f notes='接入点击更新'
+```
+
+这个工作流需要先合入默认分支才会出现在 Actions 的手动运行入口。它会测试、打包、签名，将 ZIP 发布到独立的 `desktop-v版本-构建号` 预发布版本，最后更新 `desktop-updates` 分支里的签名更新列表。只有完整上传并核对过的安装包才会出现在列表里。签名不符、旧构建号或发布失败都会停止，不替换现有更新列表；失败后重新运行一次新的工作流，不复用已经发布的构建号。旧 v4/v5 服务器发行版不参与桌面更新。
+
+其它设备第一次从这次预发布版本下载 `autoMate-…-mac-arm64.zip`，解压后将「桐木.app」放进「应用程序」。0.4.4 及更早的桌面版没有更新功能，需要这一次手动替换。之后默认每小时检查一次，有新版时显示更新提示，点击后下载、验证、安装并重启；不会静默安装。菜单栏图标右键和悬浮窗「…」里都可以点「检查更新…」，也可以关闭「自动检查更新」。技能未保存时会在退出前提醒，已保存的技能、附件及应用支持目录中的模型保留。
+
+目前试用包面向 Apple Silicon、macOS 14+，仍使用临时代码签名，尚未经过 Apple 公证。其它 Mac 首次打开时可能需要在「系统设置 → 隐私与安全性」中允许打开。这个工作流打的是标准版，不携带 BGE 或 Gemma 权重；需要本地模型时，将已有文件保存在前文支持的应用支持目录。发布前应在一台试用 Mac 上完成一次真实点击更新验收。
+
+更新发布工具的本地测试：
+
+```sh
+python3 -m unittest discover -s tests -p 'test_updates.py' -v
+bash mac/package.sh  # 不再要求内置向量模型；也仍接受 EMBEDDED_ROUTER
+```
 
 ## 离线测试构建
 
@@ -84,3 +117,4 @@ The test generates a synthetic minute of reading, scrolling and typing, and comp
 - [OpenQuack](https://github.com/larryxiao/openquack/blob/fc695f453e36ed52c2b9742c815d54f92c13d1eb/Sources/OpenQuackApp/RecordingOverlay.swift) — adapted NSPanel setup and screen positioning in mac/FloatPanel.swift. [MIT](vendor/OpenQuack/LICENSE).
 - [HotKey](https://github.com/soffes/HotKey/tree/v0.2.1) — vendored Swift sources with an explicit retroactive conformance annotation for Swift 6. [MIT](vendor/HotKey/LICENSE).
 - [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk), [filesystem server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) and [Tesseract.js](https://github.com/naptha/tesseract.js) — versions pinned in assist/package-lock.json.
+- [Sparkle](https://sparkle-project.org/) — update UI, signed feeds and archives, installation and relaunch. The official distribution's license is included as `Sparkle-LICENSE` inside the app.

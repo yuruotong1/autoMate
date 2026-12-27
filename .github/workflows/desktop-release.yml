@@ -1,0 +1,65 @@
+name: Publish desktop preview
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.4.5 (leave empty to use mac/Info.plist)'
+        type: string
+        required: false
+      notes:
+        description: 'What changed in this preview'
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+# Publish one complete release at a time. Failed builds never advance the feed.
+concurrency:
+  group: desktop-preview-publish
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      AUTOMATE_VERSION: ${{ inputs.version }}
+      AUTOMATE_UPDATE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+      AUTOMATE_UPDATE_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/desktop-updates/appcast.xml
+      PACKAGE: ${{ github.workspace }}/assist/.build/preview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: arm64
+      - name: Validate release configuration
+        run: |
+          test -n "$AUTOMATE_UPDATE_PUBLIC_KEY" || { echo 'Run bash mac/setup-updates.sh once before publishing.' >&2; exit 1; }
+          echo "AUTOMATE_BUILD=$((GITHUB_RUN_NUMBER + 17))" >> "$GITHUB_ENV"
+      - name: Test and build
+        run: |
+          npm ci --prefix assist --ignore-scripts --no-audit --no-fund
+          npm test --prefix assist
+          python3 -m unittest discover -s tests -p 'test_updates.py' -v
+          bash mac/package.sh "$PACKAGE"
+      - name: Sign and publish preview
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/automate-update.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key"
+          unset SPARKLE_PRIVATE_KEY
+          printf '%s\n' "$RELEASE_NOTES" > "$PACKAGE/release-notes.txt"
+          bash mac/sign-release.sh "$PACKAGE" "$key" "$GITHUB_REPOSITORY"
+          bash tests/updates.sh "$PACKAGE" "$key"
+          bash mac/publish-release.sh "$PACKAGE" "$key" "$GITHUB_REPOSITORY"
+          tag=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).tag' "$PACKAGE/release.json")
+          printf '试用版已发布：[下载安装包](https://github.com/%s/releases/tag/%s)\n' "$GITHUB_REPOSITORY" "$tag" >> "$GITHUB_STEP_SUMMARY"
