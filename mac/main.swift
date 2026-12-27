@@ -70,14 +70,20 @@ final class Desk:NSObject,NSApplicationDelegate{
         }
         if !installed{model.notice="快捷键被占用，请点菜单栏的桐木图标"}
         show(passive:true)
+        updates.reminderChanged={ [weak self] in self?.refreshStatus() }
         updates.start()
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
-    func resize(){
-        let observing=model.observing;lastWatch=observing
+    private func refreshStatus(){
+        let observing=model.observing
+        let pending=MainActor.assumeIsolated {updates.hasReminder}
         status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
-        status.button?.title=""
-        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(observing ? " · 正在跟随所选窗口，右键可停止":" · 右键菜单")
+        status.button?.title=pending ? " 有更新":""
+        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(pending ? " · 点击查看更新":"")+(observing ? " · 正在跟随所选窗口，右键可停止":" · 右键菜单")
+    }
+    func resize(){
+        lastWatch=model.observing
+        refreshStatus()
         let top=panel.frame.maxY
         let size=model.miniSize
         let limit=(panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
@@ -188,7 +194,10 @@ final class Desk:NSObject,NSApplicationDelegate{
         menu.popUp(positioning:nil,at:NSPoint(x:x,y:y),in:nil)
     }
     @objc func menuClick(){
-        guard NSApp.currentEvent?.type == .rightMouseUp else {toggle();return}
+        guard NSApp.currentEvent?.type == .rightMouseUp else {
+            if !MainActor.assumeIsolated({updates.showPendingUpdate()}) {toggle()}
+            return
+        }
         if let button=status.button{
             actions(tray:true).popUp(positioning:nil,at:NSPoint(x:0,y:button.bounds.minY),in:button)
         }

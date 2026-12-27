@@ -3,16 +3,19 @@ import Sparkle
 
 // Sparkle owns downloading, signature verification, replacement and relaunch.
 // A source build without a release key remains usable without starting a broken updater.
-@MainActor final class AppUpdates:NSObject {
-    private let controller:SPUStandardUpdaterController?
+@MainActor final class AppUpdates:NSObject,SPUStandardUserDriverDelegate {
+    private var controller:SPUStandardUpdaterController?
+    var reminderChanged:(()->Void)?
+    private(set) var hasReminder=false {
+        didSet {if oldValue != hasReminder {reminderChanged?()}}
+    }
     private let automaticItems=NSHashTable<NSMenuItem>.weakObjects()
     private var automaticObservation:NSKeyValueObservation?
     override init(){
-        let key=Bundle.main.object(forInfoDictionaryKey:"SUPublicEDKey") as? String ?? ""
-        controller=Data(base64Encoded:key)?.count == 32
-            ? SPUStandardUpdaterController(startingUpdater:false,updaterDelegate:nil,userDriverDelegate:nil)
-            : nil
         super.init()
+        let key=Bundle.main.object(forInfoDictionaryKey:"SUPublicEDKey") as? String ?? ""
+        guard Data(base64Encoded:key)?.count == 32 else{return}
+        controller=SPUStandardUpdaterController(startingUpdater:false,updaterDelegate:nil,userDriverDelegate:self)
         automaticObservation=controller?.updater.observe(\.automaticallyChecksForUpdates,options:[.new]){[weak self] _,change in
             let enabled=change.newValue ?? false
             MainActor.assumeIsolated {
@@ -21,6 +24,18 @@ import Sparkle
         }
     }
     func start(){controller?.startUpdater()}
+    // Scheduled alerts normally open behind other windows for a dockless app.
+    var supportsGentleScheduledUpdateReminders:Bool {true}
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate:Bool,forUpdate update:SUAppcastItem,state:SPUUserUpdateState){
+        hasReminder = !state.userInitiated
+    }
+    func standardUserDriverDidReceiveUserAttention(forUpdate update:SUAppcastItem){hasReminder=false}
+    func standardUserDriverWillFinishUpdateSession(){hasReminder=false}
+    func showPendingUpdate()->Bool {
+        guard hasReminder,let controller,controller.updater.canCheckForUpdates else{return false}
+        controller.checkForUpdates(nil)
+        return true
+    }
     func testReleaseConfiguration(){
         guard let controller else{preconditionFailure("Missing update signing key")}
         let info=Bundle.main.infoDictionary!
@@ -50,6 +65,11 @@ import Sparkle
         controller.startUpdater()
         precondition(controller.updater.canCheckForUpdates)
         precondition(!controller.updater.allowsAutomaticUpdates)
+        var changes=[Bool]()
+        reminderChanged={ [weak self] in changes.append(self?.hasReminder ?? false) }
+        hasReminder=true
+        standardUserDriverWillFinishUpdateSession()
+        precondition(changes == [true,false] && !showPendingUpdate())
         print("PASS Sparkle configuration, both menu toggles, manual installation and startup")
         // No run loop: do not perform a network request.
     }

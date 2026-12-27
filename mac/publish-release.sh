@@ -33,10 +33,11 @@ gh release edit "$tag" --repo "$repository" --draft=false --prerelease --latest=
 
 # An isolated index keeps the source checkout intact and preserves any other feed files.
 export GIT_INDEX_FILE="$stage/index"
-parents=()
+# macOS Bash 3.2 treats an empty array as unset under nounset.
+set --
 if [[ -n "$parent" ]]; then
  git read-tree "$parent"
- parents=(-p "$parent")
+ set -- -p "$parent"
 else
  git read-tree --empty
 fi
@@ -44,7 +45,7 @@ blob=$(git hash-object -w "$out/appcast.xml")
 git update-index --add --cacheinfo "100644,$blob,appcast.xml"
 tree=$(git write-tree)
 commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
- commit-tree "$tree" "${parents[@]}" -m "Publish $tag")
+ commit-tree "$tree" "$@" -m "Publish $tag")
 # Never force: a concurrent change must fail instead of replacing a newer feed.
 git push origin "$commit:refs/heads/desktop-updates"
 printf 'Published https://github.com/%s/releases/tag/%s\n' "$repository" "$tag"
