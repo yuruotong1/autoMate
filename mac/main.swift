@@ -5,6 +5,7 @@ import Combine
 final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     var panel:FloatPanel!
     let board=DesktopBoard()
+    let reminders=ReminderPanel()
     var editor:NSWindow?
     var writer:NSWindow?
     private var writingDocument:WritingDraft?
@@ -27,6 +28,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let appmenu=NSMenu();item.submenu=appmenu
         appmenu.addItem(withTitle:"工作台",action:#selector(openWork),keyEquivalent:"1").target=self
         appmenu.addItem(withTitle:"场景与标准",action:#selector(edit),keyEquivalent:",").target=self
+        appmenu.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         appmenu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let editItem=NSMenuItem();menu.addItem(editItem)
         let em=NSMenu(title:"编辑");editItem.submenu=em
@@ -69,6 +71,15 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             self.resize()
         }
         center.follow.showWork=model.openWork
+        model.taskRequest={ [weak self] in self?.center.captureTask($0) }
+        model.endFollowing={ [weak self] in self?.center.follow.stop() }
+        model.showTasks={ [weak self] in self?.openTasks() }
+        center.reminder={ [weak self] item,early,count in
+            guard let self else{return}
+            self.reminders.present(item,early:early,count:count,open:{[weak self] in self?.openTasks()},delay:{[weak self] in
+                if let item {self?.center.acknowledge(item,delay:true)}
+            })
+        }
         center.start()
         model.openWriting={ [weak self] skill in self?.writeDocument(skill) }
         model.prepareRun={ [weak self] in
@@ -147,7 +158,13 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             UserDefaults.standard.set(true,forKey:"seen-workspace-v1")
         }
     }
+    @objc func openTasks(){
+        center.selection=nil
+        openWork()
+        DispatchQueue.main.async{[weak self] in self?.center.taskListRequest+=1}
+    }
     @objc func openWork(){
+        reminders.hide()
         shrink()
         if center.alert==nil {model.workHint=""}
         if home==nil {
@@ -321,6 +338,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         menu.items.last?.keyEquivalent="1"
         menu.items.last?.image=NSImage(systemSymbolName:"rectangle.grid.2x2",accessibilityDescription:nil)
         menu.addItem(.separator())
+        add("查看待办",#selector(openTasks))
         if center.follow.enabled {add("停止跟随文档",#selector(stopFollowing))}
         if controls {
             if panel.isVisible && !model.compact {add("收起到图标",#selector(shrink))}
@@ -370,7 +388,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func applicationWillTerminate(_ note:Notification){
         if let outsideClick {NSEvent.removeMonitor(outsideClick)}
-        center.follow.stop();key=nil;model.shutdown();StepClipboard.shared.clean()
+        reminders.hide();center.follow.stop();key=nil;model.shutdown();StepClipboard.shared.clean()
     }
 }
 // Exercise real packaged chat from synthetic partials without starting audio.

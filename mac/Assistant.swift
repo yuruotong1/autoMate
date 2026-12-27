@@ -64,6 +64,9 @@ final class Assistant:ObservableObject {
     @Published var following=false
     @Published var workHint=""
     var openWork:(()->Void)?
+    var taskRequest:((String)->String?)?
+    var showTasks:(()->Void)?
+    var endFollowing:(()->Void)?
     var openWriting:((Skill)->Void)?
     func launch(_ skill:Skill,practice:PracticeForm?=nil,reader:WindowReader=WindowReader(),external:Bool=false){
         let task=skill.prepared()
@@ -249,6 +252,19 @@ final class Assistant:ObservableObject {
         reader.readDisplay()
     }
     private func route(_ question:String){
+        let clean=question.trimmingCharacters(in:.punctuationCharacters.union(.whitespacesAndNewlines))
+        if ["停止观察","暂停观察","停止跟随","停止跟随文档","停止","暂停"].contains(clean){
+            endFollowing?();stopRun();notice="已停止";update?();return
+        }
+        if ["打开待办","我的待办","查看待办","看看待办","待办列表","看看我的待办"].contains(clean),let showTasks {
+            showTasks();return
+        }
+        if let result=taskRequest?(question) {
+            answer=result
+            showReply?(result,nil)
+            update?()
+            return
+        }
         if let task=skills.first(where:{question=="运行"+$0.name || question=="启动"+$0.name || question=="指导"+$0.name}){
             launch(task);return
         }
@@ -271,7 +287,6 @@ final class Assistant:ObservableObject {
             voice.checkRecognition()
             return
         }
-        if ["停止观察","暂停观察","停止","暂停"].contains(value){stopRun();notice="已停止";update?();return}
         route(value)
     }
     func pastePicture(){

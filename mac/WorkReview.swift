@@ -51,7 +51,7 @@ struct WorkIssue: Codable, Identifiable, Equatable {
     var evidence: String
     var source: String
     var advice: String
-    var id: String { WorkReview.clean(field)+"."+kind.rawValue }
+    var id: String { WorkReview.clean(field)+"."+kind.rawValue+"."+String(line ?? 0) }
 }
 
 struct WorkReport: Codable, Identifiable, Equatable {
@@ -68,6 +68,7 @@ struct WorkReport: Codable, Identifiable, Equatable {
     var fields: [String:String]
     var lines: [String:Int]
     var date = Date()
+    var actions:[MeetingAction]?
     var canRecord: Bool { !reference && project != nil && !sceneID.isEmpty && checked > 0 }
     var summary: String {
         if checked == 0 { return "没有可核对的字段" }
@@ -88,6 +89,11 @@ enum WorkReview {
     }
     static func valueKey(_ value:String) -> String {
         value.precomposedStringWithCompatibilityMapping.trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+    static func isMissing(_ value:String)->Bool {
+        let v=clean(value)
+        return !v.contains(where:{$0.isLetter || $0.isNumber}) ||
+            ["无","空","待填","待填写","待补充","待确认","未填写","未填","暂无","未提供","待定","todo","tbd","n/a"].contains(v)
     }
     struct Entry {
         let line: Int
@@ -125,7 +131,8 @@ enum WorkReview {
     static func inspect(_ input:WorkInput, scenes:[WorkScene], projects:[WorkProject],
                         binding:WorkBinding? = nil, now:Date = Date()) -> WorkReport {
         let rows = input.lines
-        let data = entries(rows)
+        var data = entries(rows)
+        let minutes=WorkMinutes(rows,data:&data)
         let heading = ([input.title] + rows.prefix(4).filter{ !$0.contains("：") && !$0.contains(":") }).joined(separator:" ")
         let head = clean(heading)
         let history = input.historical || ["历史样例","历史资料","历史参考","往期样例","参考模板","旧版","示例文档","范本"].contains(where:head.contains)
@@ -178,10 +185,12 @@ enum WorkReview {
             if let i=checks.firstIndex(where:{ clean($0.label)==clean(rule.label) }) { checks[i]=rule }
             else if data[clean(rule.label)] != nil { checks.append(rule) }
         }
+        minutes.apply(to:&report,checks:checks,rows:rows)
         var used=Set<String>()
         for rule in checks {
             let k=clean(rule.label)
             guard !k.isEmpty, used.insert(k).inserted else {continue}
+            if report.actions != nil && WorkMinutes.labels.contains(k){continue}
             let values = data[k] ?? []
             if input.partial && values.isEmpty {continue}
             report.checked+=1
@@ -198,8 +207,7 @@ enum WorkReview {
                 continue
             }
             let v=clean(value)
-            if !v.contains(where:{$0.isLetter || $0.isNumber}) ||
-                ["无","空","待填","待填写","待补充","待确认","未填写","未填","暂无","未提供","待定","todo","tbd","n/a"].contains(v) {
+            if isMissing(value) {
                 flag(.empty,"请补充「\(rule.label)」");continue
             }
             if k=="实际结果" && ["正常","通过","符合","合格","pass","成功","符合预期"].contains(v) {

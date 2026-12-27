@@ -19,6 +19,38 @@ struct SkillContext {
         try? VNImageRequestHandler(cgImage:image).perform([request])
         return (request.results ?? []).compactMap{$0.topCandidates(1).first?.string}.joined(separator:"\n")
     }
+    // NSAttributedString.string flattens Word cells into separate paragraphs.
+    // Preserve unmerged rows and empty columns using AppKit's original indices.
+    static func paragraphs(_ content:NSAttributedString)->String {
+        let text=content.string as NSString
+        var output="",table:NSTextTable?,row = -1,cells=[String]()
+        func flush(){
+            guard !cells.isEmpty else{return}
+            output+=cells.joined(separator:"\t")+"\n"
+            cells.removeAll();row = -1;table=nil
+        }
+        content.enumerateAttribute(.paragraphStyle,in:NSRange(location:0,length:content.length)){value,range,_ in
+            let raw=text.substring(with:range)
+            guard let style=value as? NSParagraphStyle,style.textBlocks.count==1,
+                  let block=style.textBlocks.first as? NSTextTableBlock,
+                  (1...128).contains(block.table.numberOfColumns),block.columnSpan==1,block.rowSpan==1,
+                  (0..<block.table.numberOfColumns).contains(block.startingColumn) else{
+                flush();output+=raw;return
+            }
+            if table !== block.table || row != block.startingRow {
+                flush();table=block.table;row=block.startingRow
+                cells=Array(repeating:"",count:block.table.numberOfColumns)
+            }
+            let column=block.startingColumn
+            let body=raw.components(separatedBy:.whitespacesAndNewlines).filter{!$0.isEmpty}.joined(separator:" ")
+            if !body.isEmpty {
+                if !cells[column].isEmpty {cells[column]+=" "}
+                cells[column]+=body
+            }
+        }
+        flush()
+        return output
+    }
     static func document(_ url:URL,limit:Int)->(String,Bool)? {
         switch url.pathExtension.lowercased(){
         case "pdf":
@@ -37,7 +69,7 @@ struct SkillContext {
             let types:[String:NSAttributedString.DocumentType]=["docx":.officeOpenXML,"doc":.docFormat,"rtf":.rtf]
             guard let type=types[url.pathExtension.lowercased()],let data=try? Data(contentsOf:url),
                   let content=try? NSAttributedString(data:data,options:[.documentType:type],documentAttributes:nil) else{return nil}
-            return (content.string,false)
+            return (paragraphs(content),false)
         case "txt","md","markdown","csv","tsv","json","xml","yaml","yml","log","swift","py","js","mjs","html":
             guard let handle=try? FileHandle(forReadingFrom:url) else{return nil}
             defer {try? handle.close()}

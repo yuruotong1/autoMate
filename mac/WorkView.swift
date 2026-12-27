@@ -17,6 +17,8 @@ struct WorkView:View {
     @ViewState private var sheet:Page?
     @ViewState private var section=0
     @ViewState private var query=""
+    @ViewState private var newTask=""
+    @ViewState private var response=""
     enum Page:Identifiable {
         case project(WorkProject),paste,task(WorkTodo),review(WorkReport)
         var id:String {
@@ -152,12 +154,21 @@ struct WorkView:View {
                 HStack{
                     VStack(alignment:.leading,spacing:4){
                         Text(t.title).strikethrough(t.done)
-                        let p=center.ledger.projects.first{$0.id==t.project}?.name ?? ""
+                        let p=center.projectName(t.project)
                         Text([p,t.owner,t.evidence].filter{!$0.isEmpty}.joined(separator:" · ")).font(.caption).foregroundStyle(muted).lineLimit(1)
                     }
                     Spacer()
-                    if let due=t.due {
-                        Text(due,format:.dateTime.month().day().hour().minute()).foregroundStyle(due<Date() && !t.done ? amber:muted)
+                    if t.sourceMissing==true && !t.done {
+                        Text("原文有变 · 已暂停").foregroundStyle(amber)
+                    }else if let due=t.due {
+                        VStack(alignment:.trailing,spacing:4){
+                            Text(due,format:.dateTime.month().day().hour().minute()).foregroundStyle(due<Date() && !t.done ? amber:muted)
+                            if let snooze=t.snoozedUntil,!t.done,t.reminded==nil {
+                                Text("稍后提醒 "+snooze.formatted(.dateTime.hour().minute())).font(.caption).foregroundStyle(muted)
+                            }
+                        }
+                    }else if t.timeUnclear==true && !t.done {
+                        Text("补充提醒时间").foregroundStyle(amber)
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -181,13 +192,33 @@ struct WorkView:View {
             }.controlSize(.large)
         }.padding(17).background(pine.opacity(0.065),in:RoundedRectangle(cornerRadius:12))
     }
+    private func submitTask(){
+        guard let result=center.captureTask(newTask,quick:true,project:center.selection) else{return}
+        response=result
+        if center.message.isEmpty {newTask=""}
+    }
+    private var taskCapture:some View {
+        VStack(alignment:.leading,spacing:8){
+            HStack(spacing:12){
+                Image(systemName:"plus.circle").foregroundStyle(pine).font(.title2)
+                TextField("例如，明天下午三点提醒我补交检测记录",text:$newTask)
+                    .textFieldStyle(.plain).font(.system(size:14)).accessibilityLabel("快速记待办").onSubmit(submitTask)
+                Button("记下",action:submitTask).buttonStyle(.borderedProminent)
+                    .disabled(newTask.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || newTask.count>600)
+            }
+            if newTask.count>600 {Text("请将待办控制在 600 字以内。").foregroundStyle(amber)}
+            else if !response.isEmpty && newTask.isEmpty {
+                Text(response.replacingOccurrences(of:"\n",with:" · ")).font(.caption).foregroundStyle(muted)
+            }
+        }.padding(14).background(pine.opacity(0.06),in:RoundedRectangle(cornerRadius:12))
+    }
     @ViewBuilder private var content:some View {
         if section==0 {
             if reports.isEmpty && query.isEmpty && selected==nil {starter}
             if let selected,query.isEmpty {
                 ForEach(center.writing){skill in documentRow(skill,project:selected)}
             }
-            if let item=todo.first(where:{!$0.done}) {
+            if let item=todo.first(where:{!$0.done && $0.sourceMissing != true}) {
                 HStack{title("下一件事");Spacer();Button("全部待办"){section=1}.buttonStyle(.plain).foregroundStyle(pine)}
                 taskLine(item)
                 Divider()
@@ -219,12 +250,10 @@ struct WorkView:View {
             HStack{
                 title("待办 · \(todo.filter{!$0.done}.count) 项未完成")
                 Spacer()
-                Button("添加待办"){
-                    if let id=center.selection ?? center.ledger.projects.first?.id {sheet = .task(WorkTodo(project:id,title:""))}
-                    else {sheet = .project(WorkProject(name:"",code:""))}
-                }
+                Button("添加待办"){sheet = .task(WorkTodo(project:center.selection ?? WorkTodo.personal,title:""))}
             }
-            if todo.isEmpty {Text("新建项目后可添加待办。归类到项目的会议纪要也会自动提取待办。").foregroundStyle(muted)}
+            taskCapture
+            if todo.isEmpty {Text("也可以按 ⌥ 空格，输入或说「十分钟后提醒我检查版本」。").foregroundStyle(muted)}
             ForEach(todo){t in taskLine(t);Divider()}
         }else{
             title("进展记录")
@@ -236,7 +265,7 @@ struct WorkView:View {
                     Circle().fill(pine).frame(width:6,height:6)
                     VStack(alignment:.leading,spacing:5){
                         Text(e.text)
-                        Text([center.ledger.projects.first{$0.id==e.project}?.name ?? "",e.source].filter{!$0.isEmpty}.joined(separator:" · "))
+                        Text([center.projectName(e.project),e.source].filter{!$0.isEmpty}.joined(separator:" · "))
                             .font(.caption).foregroundStyle(muted)
                     }
                 }.padding(.vertical,7)
@@ -254,10 +283,13 @@ struct WorkView:View {
                 if !center.message.isEmpty {Text(center.message).foregroundStyle(amber).padding(10).textSelection(.enabled)}
                 if let alert=center.alert {
                     HStack {
-                        Label("已到期 · "+alert.title,systemImage:"bell.fill")
+                        Button{sheet = .task(alert)}label:{
+                            Label((center.alertEarly ? "即将到期 · ":"已到期 · ")+alert.title,systemImage:"bell.fill").lineLimit(1)
+                        }.buttonStyle(.plain)
                         Spacer()
-                        Button("一小时后提醒"){center.acknowledge(alert,delay:true)}
-                        Button("知道了"){center.acknowledge(alert)}
+                        if center.alertCount>1 {Text("共 "+String(center.alertCount)+" 项").font(.caption)}
+                        if !center.alertEarly {Button("一小时后提醒"){center.acknowledge(alert,delay:true)}}
+                        Button(center.alertEarly ? "到期再提醒":"知道了"){center.acknowledge(alert)}
                     }.padding(12).background(amber.opacity(0.1))
                 }
                 HStack(spacing:22){
@@ -276,7 +308,15 @@ struct WorkView:View {
                 }
             }.background(paper)
         }.frame(minWidth:820,minHeight:540).tint(pine)
-        .onChange(of:center.selection){_,_ in query="";section=0}
+        .onChange(of:center.selection){_,_ in query="";response="";section=0}
+        .onChange(of:center.taskListRequest){_,_ in section=1}
+        .onChange(of:center.alert?.id){_,_ in response=""}
+        .onChange(of:section){_,_ in response=""}
+        .task(id:response){
+            guard !response.isEmpty else{return}
+            try? await Task.sleep(nanoseconds:5_000_000_000)
+            if !Task.isCancelled {response=""}
+        }
         .onChange(of:center.busy){_,b in if b {section=0;query=""}}
         .sheet(item:$sheet){page in
             switch page{
@@ -302,7 +342,7 @@ private struct ProjectForm:View {
             Text(editing ? "项目要求":"新建项目").font(.title2.bold())
             TextField("项目名称，例如 星河兼容性测试",text:$draft.name).accessibilityLabel("项目名称")
             TextField("项目编号，例如 XM-001（可选）",text:$draft.code).accessibilityLabel("项目编号")
-            Text("文件标题、正文中的项目名称和编号用于自动归类。").foregroundStyle(muted)
+            Text("文件标题、正文和口述待办中的项目名称或编号用于自动归类。").foregroundStyle(muted)
             Text("指定字段值").font(.headline)
             Text("每行一条，例如「软件版本：v2.1」。桐木会比对场景中对应的字段。").foregroundStyle(muted)
             TextEditor(text:$rules).font(.body).padding(8).frame(height:108).overlay(RoundedRectangle(cornerRadius:7).stroke(line)).accessibilityLabel("项目字段要求")
@@ -349,31 +389,41 @@ private struct TaskForm:View {
     @ObservedObject var center:WorkCenter
     @ViewState var task:WorkTodo
     @Environment(\.dismiss) private var dismiss
-    private var exists:Bool {center.ledger.todos.contains{$0.id==task.id}}
+    private var existing:WorkTodo? {center.ledger.todos.first{$0.id==task.id}}
+    private var exists:Bool {existing != nil}
+    @ViewState private var warn=true
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             Text("跟进待办").font(.title2.bold())
             Picker("所属项目",selection:$task.project){
+                Text("个人待办").tag(WorkTodo.personal)
                 ForEach(center.ledger.projects){p in Text(p.name).tag(p.id)}
-            }.disabled(exists)
+            }.disabled(task.source != nil)
+            if !task.evidence.isEmpty {Text(task.evidence).foregroundStyle(muted).textSelection(.enabled)}
+            if task.sourceMissing==true {Text("原文已变化。保存后将作为手动待办继续提醒。").foregroundStyle(amber)}
             TextField("要跟进什么？",text:$task.title)
             TextField("负责人（选填）",text:$task.owner)
             Toggle("到期提醒",isOn:Binding(get:{task.due != nil},set:{task.due=$0 ? Date().addingTimeInterval(3600):nil}))
             if let due=task.due{
                 DatePicker("截止时间",selection:Binding(get:{task.due ?? due},set:{task.due=$0}))
+                Toggle("提前 30 分钟再提醒一次",isOn:$warn).disabled(due.timeIntervalSinceNow<=1800)
                 Text("桐木运行时提醒，错过的提醒在下次启动时显示。").font(.caption).foregroundStyle(muted)
             }
             HStack {
-                if exists {Button("移除",role:.destructive){if center.change({state in state.todos.removeAll{$0.id==task.id}}){dismiss()}}}
+                if exists {Button("移除",role:.destructive){if center.change({state in state.removeTask(task)}){dismiss()}}}
                 Spacer()
                 Button("取消"){dismiss()}.keyboardShortcut(.cancelAction)
                 Button("保存"){
-                    task.reminded=nil;task.snoozedUntil=nil
+                    if existing?.due != task.due || (existing?.early != nil) != warn || task.sourceMissing==true {
+                        task.reschedule(task.due,warn:warn)
+                    }
+                    task.sourceMissing=nil;task.timeUnclear=nil
                     if exists {task.manual=true}
                     if center.change({$0.changeTask(task)}) {dismiss()}
                 }.keyboardShortcut(.defaultAction).disabled(task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }
         }.padding(24).controlSize(.large).frame(width:455)
+         .onAppear{if let existing {warn=existing.early != nil}}
     }
 }
 
@@ -459,6 +509,15 @@ private struct ReportDetail:View {
             ScrollView{
                 VStack(alignment:.leading,spacing:12){
                     if current.partial {Text("仅核对识别到的字段，未显示的内容没有计入缺项。").foregroundStyle(muted)}
+                    if let actions=current.actions,!actions.isEmpty {
+                        Text("识别到 "+String(actions.count)+" 条待办").font(.headline)
+                        ForEach(actions,id:\.line){action in
+                            VStack(alignment:.leading,spacing:4){
+                                Text(action.title)
+                                Text(["第 "+String(action.line)+" 行",action.owner.isEmpty ? "负责人待补":action.owner,action.deadline.isEmpty ? "日期待补":action.deadline].joined(separator:" · ")).font(.caption).foregroundStyle(muted)
+                            }
+                        }
+                    }
                     if current.issues.isEmpty{
                         Text(current.checked==0 ? "请检查场景和字段格式。":"这些字段未发现规则内问题，仍需核对原件和专业结论。")
                             .padding(.vertical,14)

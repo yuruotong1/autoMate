@@ -188,3 +188,113 @@ func projectDrafts()throws{
     print("PASS built-in 9-field plan, scoped drafts, autosave, restart, rules, evidence, export and removal")
 }
 try projectDrafts()
+
+func taskExperience() throws {
+    let file=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true).appendingPathComponent("requests.json")
+    let model=Assistant()
+    let center=WorkCenter(model:model,store:file)
+    let base=Date()
+    model.taskRequest={center.captureTask($0,now:base)}
+    var feedback=""
+    model.showReply={text,_ in feedback=text}
+    model.editText("明天下午三点提醒我复核原件");model.send()
+    precondition(center.ledger.projects.isEmpty && center.ledger.todos.count==1)
+    precondition(feedback.contains("已记下") && center.ledger.todos[0].project==WorkTodo.personal)
+    let a=WorkProject(name:"标签项目",code:"QA-12")
+    let b=WorkProject(name:"照度项目",code:"QA-123")
+    precondition(center.change{try $0.setProject(a);try $0.setProject(b)})
+    model.listening=true
+    model.voice.hear("十分钟后提醒我")
+    model.voice.hear("十分钟后提醒我跟进 QA-123 的回信")
+    wait{center.ledger.todos.count==2}
+    precondition(model.listening && center.ledger.todos[1].project==b.id && center.ledger.todos[1].due==base.addingTimeInterval(600))
+    model.voice.hear("十分钟后提醒我跟进 QA-123 的回信")
+    wait{feedback.contains("已经记过")}
+    precondition(center.ledger.todos.count==2)
+    model.voice.hear("帮我记一下核对 QA-12 和 QA-123 的差异")
+    wait{center.ledger.todos.count==3}
+    precondition(center.ledger.todos.last!.project==WorkTodo.personal)
+    model.voice.hear("停止监听")
+    wait{!model.listening}
+    precondition(!model.working)
+    var stopped=false
+    model.endFollowing={stopped=true}
+    model.editText("停止观察");model.send()
+    precondition(stopped)
+    print("PASS typed and continuous simulated speech tasks, idempotent repeats, project ambiguity and stop command")
+    var events=[String]()
+    center.reminder={item,early,count in events.append("\(item?.title ?? "none")|\(early)|\(count)")}
+    var task=WorkTodo(project:a.id,title:"提前检查")
+    task.reschedule(base.addingTimeInterval(2000),now:base)
+    precondition(center.change{$0.changeTask(task)})
+    center.tick(base.addingTimeInterval(199))
+    precondition(center.alert==nil)
+    center.tick(base.addingTimeInterval(202))
+    precondition(center.alert?.id==task.id && center.alertEarly && events.count==1)
+    center.tick(base.addingTimeInterval(250))
+    precondition(events.count==1)
+    center.acknowledge(task,now:base.addingTimeInterval(255))
+    let restored=WorkCenter(model:model,store:file)
+    restored.tick(base.addingTimeInterval(350))
+    precondition(restored.alert==nil)
+    restored.tick(base.addingTimeInterval(602))
+    precondition(restored.alertCount==1 && !restored.alertEarly)
+    restored.acknowledge(restored.alert!,delay:true,now:base.addingTimeInterval(602))
+    restored.tick(base.addingTimeInterval(2001))
+    precondition(restored.alert?.id==task.id && !restored.alertEarly)
+    restored.acknowledge(task,now:base.addingTimeInterval(2001))
+    restored.tick(base.addingTimeInterval(4201))
+    precondition(restored.alert==nil)
+    restored.tick(base.addingTimeInterval(4203))
+    precondition(restored.alert?.project==b.id && restored.alertCount==1)
+    var current=restored.alert!
+    current.done=true
+    precondition(restored.change{$0.changeTask(current)})
+    precondition(restored.alert==nil)
+    let again=WorkCenter(model:model,store:file)
+    again.tick(base.addingTimeInterval(4300))
+    precondition(again.alert==nil && again.ledger.todos.count==4)
+    print("PASS early reminder, due, no repeated alert, snooze, acknowledgement, completion and restart")
+}
+try taskExperience()
+
+func wordTasks() throws {
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let center=WorkCenter(model:model,store:root.appendingPathComponent("table.json"))
+    let project=WorkProject(name:"测试文档",code:"AC-11")
+    precondition(center.change{try $0.setProject(project)})
+    center.read([root.appendingPathComponent("AC-11 会议纪要.docx")])
+    wait{!center.busy}
+    guard let report=center.ledger.reports.first else{fatalError(center.message)}
+    precondition(report.issues.isEmpty && report.actions?.count==2 && report.checked==9)
+    precondition(center.ledger.todos.map(\.owner)==["王华","陈明"])
+    precondition(center.ledger.todos.map(\.due)==["2027-04-18","2027-04-19"].map(WorkLedger.parseDate))
+    precondition(center.ledger.todos[1].evidence.contains("第 7 行"))
+    print("PASS native Word table, two follow-ups aligned to original rows and source lines")
+}
+try wordTasks()
+
+func passiveReminder() throws {
+    guard CommandLine.arguments.contains("--live") else{return}
+    _ = NSApplication.shared
+    let file=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true).appendingPathComponent("reminder.json")
+    let model=Assistant()
+    let center=WorkCenter(model:model,store:file)
+    let panel=ReminderPanel()
+    center.reminder={task,early,count in
+        panel.present(task,early:early,count:count,open:{},delay:{})
+    }
+    let previous=NSApp.keyWindow
+    _=center.captureTask("2秒后提醒我验收桌面提示")
+    center.start()
+    wait{center.alert != nil}
+    let windows=NSApp.windows.filter{$0.isVisible && $0.level == .floating && $0.styleMask.contains(.nonactivatingPanel)}
+    precondition(windows.count==1 && NSApp.keyWindow === previous)
+    precondition(center.alert?.title=="验收桌面提示" && !center.alertEarly)
+    center.acknowledge(center.alert!)
+    precondition(!windows[0].isVisible && !center.ledger.todos[0].done)
+    print("PASS real timer, visible non-activating reminder with no workspace, dismiss without completing")
+}
+try passiveReminder()

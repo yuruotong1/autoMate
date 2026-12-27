@@ -64,7 +64,11 @@ final class WorkCenter:ObservableObject {
     @Published private(set) var inbox=[WorkReport]()
     @Published var message=""
     @Published private(set) var busy=false
-    @Published var alert:WorkTodo?
+    @Published private(set) var alert:WorkTodo?
+    @Published private(set) var alertCount=0
+    @Published private(set) var alertEarly=false
+    @Published var taskListRequest=0
+    var reminder:((WorkTodo?,Bool,Int)->Void)?
     lazy var follow=WorkFollow(center:self)
     private var inputs=[String:WorkInput]()
     private var damaged=false
@@ -94,10 +98,7 @@ final class WorkCenter:ObservableObject {
         tick()
     }
     func tick(_ now:Date=Date()){
-        if alert==nil,let due=ledger.todos.filter({$0.needsAlert(now)}).min(by:{($0.due ?? now)<($1.due ?? now)}) {
-            alert=due
-            attention?("待办已到期 · "+due.title)
-        }
+        refreshAlerts(now)
         guard !busy else{return}
         for (key,url) in sources where !reading.contains(key) {
             guard let date=(try? FileManager.default.attributesOfItem(atPath:url.path))?[.modificationDate] as? Date,
@@ -113,17 +114,59 @@ final class WorkCenter:ObservableObject {
             try body(&next)
             try next.save(file)
             ledger=next;message=""
-            if let alert,!ledger.todos.contains(where:{$0.id==alert.id && $0.needsAlert(Date())}){
-                self.alert=nil;attention?(nil)
-            }
+            if alert != nil {refreshAlerts(Date())}
             return true
         }catch{message=error.localizedDescription;return false}
     }
-    func acknowledge(_ item:WorkTodo,delay:Bool=false){
-        var task=item
-        if delay {task.snoozedUntil=Date().addingTimeInterval(3600);task.reminded=nil}
-        else {task.reminded=Date()}
-        change{$0.changeTask(task)}
+    func refreshAlerts(_ now:Date=Date()){
+        let due=ledger.todos.filter{$0.needsAlert(now)}.sorted{a,b in
+            if a.isEarly(now) != b.isEarly(now){return !a.isEarly(now)}
+            return (a.nextAlert ?? now)<(b.nextAlert ?? now)
+        }
+        let next=due.first
+        let early=next?.isEarly(now)==true
+        guard alert != next || alertEarly != early || alertCount != due.count else{return}
+        alertEarly=early;alertCount=due.count;alert=next
+        attention?(next.map{(early ? "即将到期 · ":"已到期 · ")+$0.title})
+        reminder?(next,early,due.count)
+    }
+    func acknowledge(_ item:WorkTodo,delay:Bool=false,now:Date=Date()){
+        guard var task=ledger.todos.first(where:{$0.id==item.id}),task.needsAlert(now),task.due==item.due else{return}
+        if task.isEarly(now) {task.earlySeen=now}
+        else if delay {task.snoozedUntil=now.addingTimeInterval(3600);task.reminded=nil}
+        else {task.reminded=now}
+        if change({$0.changeTask(task,now:now)}) {refreshAlerts(now)}
+    }
+
+    func projectName(_ id:UUID)->String {
+        ledger.projects.first{$0.id==id}?.name ?? "个人待办"
+    }
+
+    func captureTask(_ input:String,quick:Bool=false,project:UUID?=nil,now:Date=Date())->String? {
+        guard let request=TaskIntent.parse(input,quick:quick,now:now) else{return nil}
+        guard !request.title.isEmpty else{return "试试「明天下午三点提醒我核对方法名称」。"}
+        let matches=ledger.projects.filter{candidate in
+            WorkReview.containsID(request.title,candidate.code) ||
+              ([candidate.name]+candidate.aliases).contains{WorkReview.containsID(request.title,$0)}
+        }
+        let group:UUID
+        if matches.count>1 || (project != nil && matches.first != nil && matches.first?.id != project) {
+            group=WorkTodo.personal
+        }else{group=matches.first?.id ?? project ?? WorkTodo.personal}
+        let duplicate=ledger.todos.first{ t in
+            guard t.project==group,!t.done else{return false}
+            if t.title==request.title,t.due==request.due{return true}
+            return t.commandKey==request.duplicateKey && abs((t.created ?? .distantPast).timeIntervalSince(now))<60
+        }
+        var task=duplicate ?? WorkTodo(project:group,title:request.title,commandKey:request.duplicateKey,created:now)
+        if duplicate==nil {
+            task.reschedule(request.due,now:now,warn:false)
+            task.timeUnclear=request.needsTime
+            guard change({$0.changeTask(task,now:now)}) else{return "未能保存待办。"+message}
+        }
+        let when=task.due.map{$0.formatted(.dateTime.month().day().hour().minute())+" 提醒"} ??
+            (task.timeUnclear==true ? "时间待确认，尚未安排提醒":"未设提醒")
+        return (duplicate==nil ? "已记下":"已经记过")+" · "+projectName(group)+"\n"+task.title+"\n"+when
     }
     func check(_ input:WorkInput,watch:Bool=false){
         inputs[input.key]=input

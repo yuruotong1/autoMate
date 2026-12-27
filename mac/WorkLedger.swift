@@ -12,7 +12,25 @@ struct WorkTodo: Codable, Identifiable, Equatable {
     var manual:Bool?
     var snoozedUntil:Date?
     var reminded:Date?
-    func needsAlert(_ now:Date)->Bool { !done && reminded == nil && (snoozedUntil ?? due ?? .distantFuture) <= now }
+    static let personal=UUID(uuidString:"00000000-0000-0000-0000-000000000001")!
+    var sourceTitle:String?
+    var sourceMissing:Bool?
+    var early:Date?
+    var earlySeen:Date?
+    var commandKey:String?
+    var created:Date?
+    var timeUnclear:Bool?
+    var nextAlert:Date? {
+        guard !done,reminded==nil,sourceMissing != true,let due else{return nil}
+        if let snoozedUntil{return snoozedUntil}
+        return earlySeen==nil ? early ?? due:due
+    }
+    func needsAlert(_ now:Date)->Bool { (nextAlert ?? .distantFuture)<=now }
+    func isEarly(_ now:Date)->Bool { needsAlert(now) && (due ?? .distantPast)>now }
+    mutating func reschedule(_ deadline:Date?,now:Date=Date(),warn:Bool=true) {
+        due=deadline;reminded=nil;snoozedUntil=nil;earlySeen=nil;early=nil;timeUnclear=nil
+        if warn,let deadline,deadline.timeIntervalSince(now)>1800 {early=deadline.addingTimeInterval(-1800)}
+    }
 }
 
 struct WorkEvent: Codable, Identifiable {
@@ -31,6 +49,7 @@ struct WorkLedger: Codable {
     var events=[WorkEvent]()
     var pendingKeys:Set<String>?
     var drafts:[String:ProjectDraft]?
+    var dismissedActions:[String:Set<String>]?
 
     mutating func log(_ project:UUID,_ text:String,source:String="",now:Date=Date()){
         events.insert(WorkEvent(project:project,date:now,text:text,source:source),at:0)
@@ -53,6 +72,7 @@ struct WorkLedger: Codable {
         }
     }
     mutating func remove(_ id:UUID) {
+        for report in reports where report.project==id {dismissedActions?[report.id]=nil}
         projects.removeAll{$0.id==id}
         drafts=drafts?.filter{$0.value.project != id}
         reports.removeAll{$0.project==id}
@@ -61,19 +81,34 @@ struct WorkLedger: Codable {
         events.removeAll{$0.project==id}
     }
     mutating func changeTask(_ task:WorkTodo,now:Date=Date()){
-        guard projects.contains(where:{$0.id==task.project}), !task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
+        guard task.project==WorkTodo.personal || projects.contains(where:{$0.id==task.project}), !task.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
         if let index=todos.firstIndex(where:{$0.id==task.id}) {
-            guard todos[index].project==task.project, todos[index] != task else{return}
+            guard (todos[index].project==task.project || todos[index].source==nil), todos[index] != task else{return}
             let old=todos[index]
             todos[index]=task
-            let verb = old.done == task.done ? "调整待办" : (task.done ? "完成":"重新跟进")
+            let verb:String
+            if old.done != task.done {verb=task.done ? "完成":"重新跟进"}
+            else if task.reminded != nil && task.reminded != old.reminded {verb="确认到期提醒"}
+            else if task.earlySeen != nil && task.earlySeen != old.earlySeen {verb="到期再提醒"}
+            else if task.snoozedUntil != nil && task.snoozedUntil != old.snoozedUntil {verb="推迟提醒"}
+            else {verb="调整待办"}
             log(task.project,verb+" · "+task.title,source:task.evidence,now:now)
         } else {
             todos.append(task)
             log(task.project,"新增待办 · "+task.title,source:task.evidence,now:now)
         }
     }
+    mutating func removeTask(_ task:WorkTodo){
+        guard let i=todos.firstIndex(where:{$0.id==task.id}) else{return}
+        let old=todos.remove(at:i)
+        if let source=old.source {
+            if dismissedActions==nil {dismissedActions=[:]}
+            dismissedActions?[source,default:[]].insert(WorkReview.clean(old.sourceTitle ?? old.title))
+        }
+        log(old.project,"移除待办 · "+old.title)
+    }
     mutating func forgetReport(_ key:String){
+        dismissedActions?[key]=nil
         pendingKeys?.remove(key)
         bindings.removeValue(forKey:key)
         reports.removeAll{$0.id==key}
@@ -87,6 +122,9 @@ struct WorkLedger: Codable {
         reports.removeAll{$0.id==key}
         bindings.removeValue(forKey:key)
         pendingKeys=(pendingKeys ?? []).union([key])
+        for i in todos.indices where todos[i].source==key && todos[i].manual != true && !todos[i].done {
+            todos[i].sourceMissing=true
+        }
         log(project,"归属变化，已暂停比对",source:old.title)
     }
     mutating func assign(_ key:String,to binding:WorkBinding){
@@ -128,30 +166,41 @@ struct WorkLedger: Codable {
         if let old {
             guard old.project==project,old.sceneID==report.sceneID else{return false}
             if old.issues==report.issues && old.fields==report.fields && old.checked==report.checked &&
-                old.lines==report.lines && old.partial==report.partial && old.title==report.title {return false}
+                old.lines==report.lines && old.actions==report.actions && old.partial==report.partial && old.title==report.title {return false}
         }
         reports.removeAll{$0.id==report.id}
         reports.insert(report,at:0)
         let result=compared(report)
         log(project,report.scene+" · "+result.summary,source:report.title,now:report.date)
-        if !report.partial,let title=report.fields["待办事项"] {
-            let raw=report.fields["截止日期"] ?? ""
-            let due=Self.parseDate(raw)
-            let source=report.id
-            let evidence=report.title+" · 第 \(report.lines["待办事项"] ?? 0) 行" +
-                (due==nil && !raw.isEmpty ? " · 日期待确认 "+raw:"")
-            let previous=todos.first{$0.project==project && $0.source==source && $0.title==title}
-            if previous == nil {
-                changeTask(WorkTodo(project:project,title:title,due:due,owner:report.fields["负责人"] ?? "",
-                                    source:source,evidence:evidence),now:report.date)
-            } else if var t=previous,!t.done,t.manual != true {
-                if let due,due != t.due {t.due=due;t.reminded=nil;t.snoozedUntil=nil}
-                t.owner=report.fields["负责人"] ?? t.owner
-                t.evidence=evidence
-                changeTask(t,now:report.date)
+        if !report.partial {syncTasks(report,project:project)}
+        return true
+    }
+    private mutating func syncTasks(_ report:WorkReport,project:UUID){
+        let source=report.id
+        let actions=report.actions ?? []
+        let titles=Set(actions.map{WorkReview.clean($0.title)})
+        for i in todos.indices where todos[i].source==source && todos[i].project==project &&
+            !todos[i].done && todos[i].manual != true {
+            if !titles.contains(WorkReview.clean(todos[i].sourceTitle ?? todos[i].title)),todos[i].sourceMissing != true {
+                todos[i].sourceMissing=true
+                log(project,"原文已变化，暂停提醒 · "+todos[i].title,source:report.title,now:report.date)
             }
         }
-        return true
+        for action in actions {
+            let name=WorkReview.clean(action.title)
+            guard dismissedActions?[source]?.contains(name) != true else{continue}
+            let previous=todos.first{$0.project==project && $0.source==source && WorkReview.clean($0.sourceTitle ?? $0.title)==name}
+            guard previous?.done != true,previous?.manual != true else{continue}
+            var task=previous ?? WorkTodo(project:project,title:action.title,source:source)
+            task.sourceTitle=action.title;task.sourceMissing=nil
+            task.owner=action.owner
+            let deadline=Self.parseDate(action.deadline)
+            if task.due != deadline {task.reschedule(deadline,now:report.date)}
+            task.timeUnclear=deadline==nil ? true:nil
+            task.evidence=report.title+" · 第 "+String(action.line)+" 行" +
+                (deadline==nil && !action.deadline.isEmpty ? " · 日期待确认 "+action.deadline:"")
+            changeTask(task,now:report.date)
+        }
     }
     static func parseDate(_ raw:String)->Date? {
         var s=raw.trimmingCharacters(in:.whitespacesAndNewlines).precomposedStringWithCompatibilityMapping
