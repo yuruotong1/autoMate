@@ -16,7 +16,7 @@
 ## 回归入口
 
 - `bash tests/workspace.sh` 核验项目识别、场景判断、规则、交叉核对、待办持久化及损坏保护。
-- `bash tests/center.sh` 在临时目录生成 Word 文档和会议纪要，核验读入、替换文件后的自动复查、提醒和归类纠正。
+- `bash tests/center.sh` 在临时目录生成 Word 文档和会议纪要，核验读入、替换文件后的自动复查、提醒和归类纠正。另测全新安装的内置写作提纲、分项目草稿、字段差异定位、保存后重开及移除项目后的隔离。
 - `bash tests/center.sh --live` 在 macOS 14.4 以上额外打开测试进程自己的原生窗口，用 ScreenCaptureKit 和 Vision 验证实际字段改动、同一窗口从 AC-112 切换到 AC-11、停止后取消未完成检查及存储内容。此项不读取外部应用，不代表 WPS 或 Word 已通过验收。
 - `node --test assist/test.mjs tests/steps.mjs` 核验本地处理、字段定位和指导逻辑。
 - 构建应用后，按 README 运行打包自检、模拟画面回放和原生界面验收。命令行测试不能代替真实使用。

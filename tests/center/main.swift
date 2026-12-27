@@ -140,3 +140,51 @@ func verifyScreen() throws {
     print("PASS live ScreenCaptureKit stream on own test window, project switch and stop")
 }
 try verifyScreen()
+
+func projectDrafts()throws{
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let file=root.appendingPathComponent("writing.json")
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let center=WorkCenter(model:model,store:file)
+    let suite="test.writing."+UUID().uuidString
+    let defaults=UserDefaults(suiteName:suite)!
+    defer{defaults.removePersistentDomain(forName:suite)}
+    let skill=center.writing.first!
+    precondition(skill.id==Skill.standardPlan.id && skill.steps.count==3 && skill.isWriting)
+    let first=skill.steps[0],field=first.writing!.first!
+    let a=WorkProject(name:"标签测试",code:"QA-21",rules:[
+        WorkCheck(label:"方法名称",source:"申请表",advice:"",expected:"标签打印清晰度测量")])
+    let b=WorkProject(name:"照度测试",code:"QA-210")
+    precondition(center.change{try $0.setProject(a);try $0.setProject(b)})
+    let shared=WritingDraft(skill:skill,defaults:defaults)
+    shared.edit("未归类的原始方法",step:first,field:field)
+    let own=WritingDraft(skill:skill,defaults:defaults,context:(center,a))
+    precondition(own.text(first,field).isEmpty && own.total==9)
+    own.flush()
+    precondition(center.ledger.drafts==nil)
+    own.edit("样品照度测量",step:first,field:field)
+    precondition(own.completed==0 && own.advice(first,field)!.contains("标签打印清晰度测量"))
+    own.edit("标签打印清晰度测量",step:first,field:field)
+    wait{center.ledger.draft(a.id,skill.id)?.completed==1}
+    own.index=1
+    let other=WritingDraft(skill:skill,defaults:defaults,context:(center,b))
+    precondition(other.text(first,field).isEmpty && other.index==0 && other.requirement(field)==nil)
+    other.edit("独立的第二项目方法",step:first,field:field)
+    other.flush()
+    let restored=WorkCenter(model:model,store:file)
+    let previous=WritingDraft(skill:skill,defaults:defaults,context:(restored,a))
+    precondition(previous.completed==1 && previous.index==1 && previous.markdown.contains("项目编号：QA-21\n"))
+    precondition(!previous.markdown.contains("第二项目") && !previous.markdown.contains("未归类"))
+    restored.check(WorkInput(key:"sample1",title:"QA-210 方法开发计划书",text:"方法名称：不同的照度测量"))
+    precondition(previous.discrepancy(first,field)==nil)
+    restored.check(WorkInput(key:"sample2",title:"QA-21 方法开发计划书",text:"方法名称：不同的清晰度测量"))
+    precondition(previous.discrepancy(first,field)?.contains("第 1 行")==true && previous.completed==0)
+    precondition(restored.removeProject(a.id))
+    previous.flush()
+    let remaining=try WorkLedger.load(file)
+    precondition(remaining.draft(a.id,skill.id)==nil && remaining.draft(b.id,skill.id) != nil)
+    precondition(WritingDraft(skill:skill,defaults:defaults).text(first,field)=="未归类的原始方法")
+    print("PASS built-in 9-field plan, scoped drafts, autosave, restart, rules, evidence, export and removal")
+}
+try projectDrafts()

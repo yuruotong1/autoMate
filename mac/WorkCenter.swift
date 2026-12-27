@@ -59,6 +59,7 @@ extension WorkInput {
 final class WorkCenter:ObservableObject {
     @Published private(set) var ledger=WorkLedger()
     @Published private(set) var scenes=[WorkScene]()
+    @Published private(set) var writing=[Skill]()
     @Published var selection:UUID?
     @Published private(set) var inbox=[WorkReport]()
     @Published var message=""
@@ -80,7 +81,11 @@ final class WorkCenter:ObservableObject {
         do{ledger=try WorkLedger.load(file)}
         catch{damaged=true;message=error.localizedDescription}
         pages=model.$pages.sink{[weak self] pages in
-            self?.scenes=WorkScene.catalog(pages.map{$0.prepared()}.filter{!$0.name.isEmpty})
+            let valid=pages.map{$0.prepared()}.filter{!$0.name.isEmpty}
+            let scenes=WorkScene.catalog(valid)
+            self?.scenes=scenes
+            self?.writing=valid.filter(\.isWriting)+(scenes.contains(.plan) ? [Skill.standardPlan]:[])
+
         }
     }
     func start(){

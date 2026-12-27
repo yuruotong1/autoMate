@@ -51,7 +51,7 @@ struct WorkIssue: Codable, Identifiable, Equatable {
     var evidence: String
     var source: String
     var advice: String
-    var id: String { WorkReview.clean(field) }
+    var id: String { WorkReview.clean(field)+"."+kind.rawValue }
 }
 
 struct WorkReport: Codable, Identifiable, Equatable {
@@ -206,7 +206,13 @@ enum WorkReview {
                 flag(.weak,"请写出实际观测值，单写结论无法核对");continue
             }
             if !rule.expected.isEmpty && valueKey(value) != valueKey(rule.expected) {
-                flag(.mismatch,"与项目要求「\(rule.expected)」不一致");continue
+                flag(.mismatch,"与项目要求「\(rule.expected)」不一致")
+                // A conflicting original is still evidence of a discrepancy.
+                // Never extract an invalid assignee, deadline or task from it.
+                if ["方法名称","产品名称","软件版本","检测标准","技术依据"].contains(k),value.count<=180 {
+                    report.fields[k]=value;report.lines[k]=at
+                }
+                continue
             }
             // Only retain fields needed for cross-document comparisons or explicit follow-up.
             if ["方法名称","产品名称","软件版本","检测标准","技术依据","项目编号","待办事项","负责人","截止日期","审批状态","申请编号"].contains(k) && value.count<=180 {

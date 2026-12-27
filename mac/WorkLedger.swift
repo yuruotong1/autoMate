@@ -30,6 +30,7 @@ struct WorkLedger: Codable {
     var todos=[WorkTodo]()
     var events=[WorkEvent]()
     var pendingKeys:Set<String>?
+    var drafts:[String:ProjectDraft]?
 
     mutating func log(_ project:UUID,_ text:String,source:String="",now:Date=Date()){
         events.insert(WorkEvent(project:project,date:now,text:text,source:source),at:0)
@@ -53,6 +54,7 @@ struct WorkLedger: Codable {
     }
     mutating func remove(_ id:UUID) {
         projects.removeAll{$0.id==id}
+        drafts=drafts?.filter{$0.value.project != id}
         reports.removeAll{$0.project==id}
         bindings=bindings.filter{$0.value.project != id}
         todos.removeAll{$0.project==id}
@@ -179,5 +181,34 @@ struct WorkLedger: Codable {
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true,
                                                 attributes:[.posixPermissions:0o700])
         try JSONEncoder().encode(self).write(to:url,options:.atomic)
+    }
+}
+
+// Project-scoped writing is stored alongside the project. Shared templates,
+// reference files and example answers stay out of the document.
+struct ProjectDraft:Codable,Equatable {
+    let project:UUID
+    let template:UUID
+    let chapter:UUID
+    let answers:[String:String]
+    let completed:Int
+    let total:Int
+    var key:String {Self.key(project,template)}
+    static func key(_ project:UUID,_ template:UUID)->String {project.uuidString+"."+template.uuidString}
+}
+
+extension WorkLedger {
+    func draft(_ project:UUID,_ template:UUID)->ProjectDraft?{
+        drafts?[ProjectDraft.key(project,template)]
+    }
+    mutating func saveDraft(_ draft:ProjectDraft,name:String,now:Date=Date()) throws{
+        guard projects.contains(where:{$0.id==draft.project}) else{throw Error.invalid}
+        let old=drafts?[draft.key]
+        guard old != draft else{return}
+        if drafts==nil {drafts=[:]}
+        drafts?[draft.key]=draft
+        if old?.completed != draft.completed || old?.total != draft.total {
+            log(draft.project,"草稿 · 已写 \(draft.completed) / \(draft.total) 项",source:name,now:now)
+        }
     }
 }

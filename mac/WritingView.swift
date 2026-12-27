@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct WritingView:View {
     @ObservedObject var draft:WritingDraft
     let external:()->Void
+    var back:(()->Void)?=nil
     @StateObject private var review=SkillQuestion()
     @FocusState private var focus:String?
     private final class Display:ObservableObject {
@@ -28,7 +29,8 @@ struct WritingView:View {
     }
     private func export(){
         let file=NSSavePanel()
-        file.nameFieldStringValue=draft.skill.name+".md"
+        let prefix=draft.project.map{($0.code.isEmpty ? $0.name:$0.code)+" "} ?? ""
+        file.nameFieldStringValue=(prefix+draft.skill.name).replacingOccurrences(of:"/",with:"-")+".md"
         file.canCreateDirectories=true
         guard file.runModal() == .OK,let url=file.url else{return}
         do{
@@ -42,9 +44,11 @@ struct WritingView:View {
     }
     private var toolbar:some View {
         HStack(spacing:14){
-            Image(systemName:"doc.text").font(.system(size:18)).foregroundStyle(green)
+            if let back {
+                Button(action:back){Image(systemName:"chevron.left")}.accessibilityLabel("返回工作台").help("返回工作台")
+            }
             Text(verbatim:draft.skill.name).font(.system(size:18,weight:.semibold)).lineLimit(1)
-            Text(ui.note.isEmpty ? "本机自动保存":ui.note).font(.caption).foregroundStyle(.secondary)
+            Text(ui.note.isEmpty ? draft.saveStatus:ui.note).font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button(action:external){Label("在其他应用写",systemImage:"rectangle.on.rectangle")}
                 .help("开始看屏指导，在 Word 或 Notion 中按同名字段撰写。需要录屏权限。")
@@ -98,7 +102,7 @@ struct WritingView:View {
                 TextEditor(text:value).font(.system(size:14)).lineSpacing(3)
                     .scrollContentBackground(.hidden).padding(.horizontal,8).padding(.vertical,8)
                     .accessibilityLabel(field.label).focused($focus,equals:field.label)
-            }.frame(height:short ? 48:92)
+            }.frame(height:short ? 50:108)
                 .background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:9))
                 .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(picked ? green.opacity(0.8):Color.secondary.opacity(0.23),lineWidth:picked ? 1.5:1).allowsHitTesting(false))
         }
@@ -141,7 +145,13 @@ struct WritingView:View {
                 if let field=active {
                     VStack(alignment:.leading,spacing:8){
                         Text(verbatim:field.label).font(.system(size:18,weight:.semibold))
+                        if let rule=draft.requirement(field) {
+                            Text("项目要求 · "+rule.expected).font(.callout).foregroundStyle(green).textSelection(.enabled)
+                        }
                         let advice=draft.advice(step,field)
+                        if let conflict=draft.discrepancy(step,field),conflict != advice {
+                            Text(verbatim:conflict).foregroundStyle(rust).textSelection(.enabled)
+                        }
                         Text(verbatim:advice ?? field.prompt).lineSpacing(4)
                             .foregroundStyle(advice != nil && !draft.text(step,field).isEmpty ? rust:Color.primary)
                     }

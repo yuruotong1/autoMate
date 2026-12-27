@@ -166,9 +166,27 @@ struct WorkView:View {
     private func title(_ text:String)->some View {
         Text(text).font(.system(size:15,weight:.semibold)).padding(.top,10).padding(.bottom,5)
     }
+    private func documentRow(_ skill:Skill,project:WorkProject)->some View {
+        let saved=center.ledger.draft(project.id,skill.id)
+        let label=saved.map{"已写 "+String($0.completed)+" / "+String($0.total)+" 项"} ?? "按项目要求检查，自动保存草稿"
+        return HStack(spacing:14){
+            Image(systemName:"square.and.pencil").font(.title2).foregroundStyle(pine)
+            VStack(alignment:.leading,spacing:5){
+                Text(skill.name).font(.headline).lineLimit(1)
+                Text(label).font(.callout).foregroundStyle(muted)
+            }
+            Spacer()
+            Button(saved==nil ? "开始写作":"继续写作"){
+                launch(skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString)
+            }.controlSize(.large)
+        }.padding(17).background(pine.opacity(0.065),in:RoundedRectangle(cornerRadius:12))
+    }
     @ViewBuilder private var content:some View {
         if section==0 {
             if reports.isEmpty && query.isEmpty && selected==nil {starter}
+            if let selected,query.isEmpty {
+                ForEach(center.writing){skill in documentRow(skill,project:selected)}
+            }
             if let item=todo.first(where:{!$0.done}) {
                 HStack{title("下一件事");Spacer();Button("全部待办"){section=1}.buttonStyle(.plain).foregroundStyle(pine)}
                 taskLine(item)
@@ -192,7 +210,8 @@ struct WorkView:View {
                         Text(s.name).lineLimit(1)
                         Spacer()
                         Text("\(s.checks.count) 项要求").foregroundStyle(muted)
-                        if s.id != "plan" {Button(s.name.contains("计划书") ? "开始写作":"开始指导"){launch(s.id)}}
+                        let writing=s.id=="plan" || center.writing.contains{$0.id.uuidString==s.id}
+                        Button(writing ? "开始写作":"开始指导"){launch(s.id)}
                     }.frame(minHeight:32)
                 }
             }
@@ -291,7 +310,7 @@ private struct ProjectForm:View {
             HStack{
                 if editing {
                     Button("删除项目",role:.destructive){deleting=true}
-                    .confirmationDialog("同时清除该项目的待办和核对记录，原始文件会保留。",isPresented:$deleting){
+                    .confirmationDialog("同时清除该项目的草稿、待办和核对记录，原始文件会保留。",isPresented:$deleting){
                         Button("删除项目和记录",role:.destructive){
                             if center.removeProject(draft.id){dismiss()}
                         }

@@ -7,6 +7,8 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     let board=DesktopBoard()
     var editor:NSWindow?
     var writer:NSWindow?
+    private var writingDocument:WritingDraft?
+    private var writingOwner:WorkProject?
     var status:NSStatusItem!
     var key:HotKey?
     let model=Assistant()
@@ -155,7 +157,11 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             w.contentView=NSHostingView(rootView:WorkView(center:center,
                 library:{[weak self] in self?.edit()},practice:{[weak self] in self?.demoSkill()},
                 launch:{[weak self] id in
-                    guard let self,let skill=self.model.skills.first(where:{$0.id.uuidString==id}) else{return}
+                    guard let self else{return}
+                    let selected=id=="plan" ? Skill.standardPlan : self.model.skills.first{$0.id.uuidString==id}
+                    guard let skill=selected else{return}
+                    self.writingOwner=self.center.ledger.projects.first{$0.id==self.center.selection}
+                    defer{self.writingOwner=nil}
                     self.model.launch(skill)
                 }))
             w.contentMinSize=NSSize(width:820,height:540)
@@ -249,10 +255,15 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let w=NSWindow(contentRect:NSRect(x:0,y:0,width:950,height:660),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
         w.title="桐木 · 写作指导";w.isReleasedWhenClosed=false
         w.delegate=self
-        let document=WritingDraft(skill:skill)
+        let document=WritingDraft(skill:skill,context:writingOwner.map{(center,$0)})
+        writingDocument=document
+        if let project=writingOwner {w.title=project.name+" · "+skill.name}
         w.contentView=NSHostingView(rootView:WritingView(draft:document,external:{ [weak self] in
             document.flush()
             self?.model.launch(skill,external:true)
+        },back:{[weak self] in
+            self?.writer?.close()
+            self?.openWork()
         }))
         w.contentMinSize=NSSize(width:810,height:540)
         w.center();writer=w
@@ -262,6 +273,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func windowWillClose(_ event:Notification){
         if let writer,event.object as? NSWindow === writer {
+            writingDocument?.flush();writingDocument=nil
             self.writer=nil
             model.compact=true;show(passive:true)
         }
@@ -281,10 +293,12 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     func windowShouldClose(_ sender:NSWindow)->Bool {sender !== editor || book.flush()}
     func windowDidResignKey(_ notification:Notification){
         guard let window=notification.object as? NSWindow else{return}
+        if window === writer {writingDocument?.flush()}
         if window === editor {book.flush()}
         if window === panel {checkFocus()}
     }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        writingDocument?.flush()
         if editor != nil && !book.flush(){edit();return .terminateCancel}
         return .terminateNow
     }
