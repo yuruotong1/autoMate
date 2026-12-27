@@ -23,6 +23,40 @@ export function dateOf(value,now=new Date()){
   return date.getFullYear()===y && date.getMonth()===m-1 && date.getDate()===d ? localDay(date):''
 }
 
+// Only consume a leading, unambiguous date. "整理明天的报告" is a title,
+// and a malformed time must never become a midnight notification.
+export function quickTask(raw,now=new Date()){
+  const text=raw.trim()
+  const fallback={title:text,owner:'',due:'',time:''}
+  const match=/^(今天|明天|后天|\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)\s*(.*)$/u.exec(text)
+  let title=text,due='',time=''
+  if(match){
+    due=dateOf(match[1],now)
+    title=match[2]
+    if(!due||/^(?:的|以前|之前|或|和|还是|到|不要|不用|取消|之后|至|[至~—-])/.test(title))return fallback
+    const namedHour=/^(凌晨|早上|上午|中午|下午|晚上)?(十一|十二|十|[一二两三四五六七八九])(?=[点时])/
+    title=title.replace(namedHour,(_,period,hour)=>(period||'')+['','一','二','三','四','五','六','七','八','九','十','十一','十二'].indexOf(hour==='两'?'二':hour))
+    const clock=/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})(?:[：:](\d{2})|[点时](?:(半)|(\d{1,2})分?)?)\s*/.exec(title)
+    if(clock){
+      let hour=Number(clock[2])
+      const minute=clock[4]?30:Number(clock[3]||clock[5]||0)
+      if(minute>59 || hour>23 || (clock[1] && (hour<1||hour>12)))return fallback
+      if(clock[1]==='中午' && ![11,12,1,2].includes(hour))return fallback
+      if(['下午','晚上'].includes(clock[1]) && hour<12 || clock[1]==='中午' && hour<=2)hour+=12
+      if(['凌晨','晚上'].includes(clock[1]) && hour===12)return fallback
+      title=title.slice(clock[0].length)
+      if(/^[\d:：点时至~—-]/.test(title))return fallback
+      time=String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0')
+    }else if(/^(?:凌晨|早上|上午|中午|下午|晚上|\d)/.test(title))return fallback
+    title=title.replace(/^[，, ]*(?:提醒我)?\s*/,'')
+    if(/今天|明天|后天|取消|不用|不要/.test(title))return fallback
+  }
+  const assignment=/^([\p{L}·]{1,10})负责(.+)$/u.exec(title)
+  const owner=assignment?.[1]||''
+  if(assignment)title=assignment[2].trim()
+  return title?{title,owner,due,time}:fallback
+}
+
 const planFields=new Set(scenes.find(s=>s.id==='plan').fields)
 const outline=/^(?:[（(][一二三四五六七八九十\d]+[)）]|[一二三四五六七八九十]+[、.．]|\d{1,3}(?:[.．]\d{1,3}){0,4}(?:[、)）]|[.．](?!\d)|\s+))\s*/
 function label(raw){

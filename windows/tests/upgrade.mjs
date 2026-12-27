@@ -27,6 +27,7 @@ try{
     await page.locator('[data-page=tasks]').click()
     await page.locator('#newTask').click()
     await page.locator('#title').fill(task)
+    if(await page.locator('#owner').isHidden())await page.locator('#preview').click()
     await page.locator('#owner').fill('小林')
     await page.locator('#due').fill('2035-01-02')
     await page.locator('#saveTask').click()

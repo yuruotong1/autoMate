@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync,readdirSync} from 'node:fs
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createHash,generateKeyPairSync,sign} from 'node:crypto'
-import {example,review,summary,dateOf} from '../ui/review.mjs'
+import {example,review,summary,dateOf,quickTask} from '../ui/review.mjs'
 import {createStore} from '../store.cjs'
 import updates from '../updates.cjs'
 
@@ -91,4 +91,14 @@ test('Ordinary notes suggest only unfinished tasks and preserve clock time',()=>
   assert.equal(review({text:table.replace('小林\t','')}).tasks.length,0)
   const repeated='待办事项：甲\n截止日期：明天\n待办事项：乙\n负责人：小林\n截止日期：后天'
   assert.deepEqual(review({text:repeated}).tasks.map(t=>t.owner),['','小林'])
+})
+
+test('Quick entry previews the due time without rewriting ambiguous instructions',()=>{
+  const now=new Date(2026,11,31,8,0)
+  assert.deepEqual(quickTask('明天下午3点半提醒我复核报告',now),{title:'复核报告',due:'2027-01-01',time:'15:30',owner:''})
+  assert.deepEqual(quickTask('2027-01-02 09:05 小周负责整理日志',now),{title:'整理日志',due:'2027-01-02',time:'09:05',owner:'小周'})
+  for(const raw of ['检查明天的报告','明天上午核对','明天25:30整理日志','明天不要提醒我','明天或后天提交','明天的会议安排']){
+    assert.equal(quickTask(raw,now).title,raw)
+    assert.equal(quickTask(raw,now).due,'')
+  }
 })

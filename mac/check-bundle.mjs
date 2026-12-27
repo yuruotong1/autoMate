@@ -31,7 +31,7 @@ for(const path of readdirSync(root,{recursive:true})){
   if(stat.isSymbolicLink()){
     const framework=join(root,'Frameworks/Sparkle.framework/')
     assert.ok(file.startsWith(framework) && !readlinkSync(file).startsWith('/') &&
-      (realpathSync(file)+'/').startsWith(join(framework,'Versions/B/')),path)
+      (realpathSync(file)+'/').startsWith(join(realpathSync(framework),'Versions/B/')),path)
   }
   assert.doesNotMatch(path,/(?:^|\/)(?:\.env|\.git|\.DS_Store|outputs|records\.json(?:\.[^/]+)?|\.write-[^/]+|[^/]+\.(?:litertlm|onnx|gguf|sqlite|pem|p12))$/i)
   if(stat.isFile())assert.ok(!readFileSync(file).includes(Buffer.from(homedir()+'/')),'Personal path in '+path)

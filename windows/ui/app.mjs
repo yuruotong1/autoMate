@@ -1,4 +1,4 @@
-import {scenes,review,summary,example,localDay} from './review.mjs'
+import {scenes,review,summary,example,localDay,quickTask} from './review.mjs'
 import {readDocument,wordFile} from './documents.mjs'
 const $=selector=>document.querySelector(selector)
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -14,6 +14,34 @@ function toast(message,ms=3000){
   $('#message').textContent=message
   $('#message').hidden=!message
   if(ms)toastTimer=setTimeout(()=>$('#message').hidden=true,ms)
+}
+const removed=[]
+let expiry
+function showUndo(){
+  if(!removed.length){$('#undo').hidden=true;return}
+  clearTimeout(expiry)
+  $('#undo').hidden=false
+  $('#undoText').textContent=removed.at(-1).list===state.tasks?'已移除待办':'已移除草稿'
+  expiry=setTimeout(()=>{removed.length=0;$('#undo').hidden=true},30000)
+}
+function remove(list,index){
+  const [item]=list.splice(index,1)
+  removed.push({list,item,index})
+  modal.close()
+  save();render();showUndo()
+}
+function undo(){
+  if(!removed.length)return
+  const {list,item,index}=removed.pop()
+  if(list===state.tasks && list.some(t=>sameTask(t,item)))toast('待办已重新加入，保留当前内容')
+  else list.splice(index,0,item)
+  showUndo()
+  save()
+  if(page!=='drafts'||!draftId)render()
+}
+function sameTask(a,b){
+  return (a.project||'')===(b.project||'') && a.title===b.title && a.owner===b.owner &&
+    a.due===b.due && (a.time||'')===(b.time||'')
 }
 export function save(){
   clearTimeout(saveTimer)
@@ -99,26 +127,58 @@ function tasksView(){
 function editTask(index){
   const t=state.tasks[index]||{}
   dialog(`<h2>${t.title?'编辑待办':'新建待办'}</h2>
-    <label>事项<input id="title" maxlength="500" value="${esc(t.title)}" autofocus></label>
-    <label>负责人（可选）<input id="owner" value="${esc(t.owner)}"></label>
-    <label>日期（可选）<input id="due" type="date" value="${esc(t.due)}"></label>
-    <label>时间（可选）<input id="time" type="time" value="${esc(t.time)}"></label>
+    <label>事项<input id="title" maxlength="500" placeholder="明天下午3点提醒我复核报告" value="${esc(t.title)}" autofocus></label>
+    <details id="schedule" ${t.title?'open':''}>
+      <summary id="preview">添加提醒或负责人</summary>
+      <label>负责人<input id="owner" value="${esc(t.owner)}"></label>
+      <label>提醒日期<input id="due" type="date" value="${esc(t.due)}"></label>
+      <label>时间<input id="time" type="time" value="${esc(t.time)}"></label>
+    </details>
     <button id="saveTask" class="primary">保存</button> ${t.title?'<button id="removeTask">移除</button>':''}`)
+  const titleField=$('#title')
+  const edited=new Set()
+  let parsed
+  function showPreview(){
+    const values=[$('#owner').value,$('#due').value,$('#time').value].filter(Boolean)
+    $('#preview').textContent=values.length?values.join(' · '):'添加提醒或负责人'
+  }
+  for(const field of ['owner','due','time']){
+    $('#'+field).oninput=()=>{
+      edited.add(field)
+      if(field==='time' && $('#time').value && !$('#due').value){
+        const now=new Date()
+        if($('#time').value<=now.toTimeString().slice(0,5))now.setDate(now.getDate()+1)
+        $('#due').value=localDay(now)
+        edited.add('due')
+      }
+      if(field==='due'&&!$('#due').value){$('#time').value='';edited.add('time')}
+      showPreview()
+    }
+  }
+  if(!t.title)titleField.oninput=()=>{
+    parsed=quickTask(titleField.value)
+    for(const field of ['owner','due','time'])if(!edited.has(field))$('#'+field).value=parsed[field]
+    showPreview()
+  }
+  showPreview()
+  titleField.onkeydown=event=>{
+    if(event.key==='Enter'&&!event.isComposing){event.preventDefault();$('#saveTask').click()}
+  }
   $('#saveTask').onclick=()=>{
-    const title=$('#title').value.trim()
-    if(!title)return $('#title').focus()
+    const title=parsed?.title||titleField.value.trim()
+    if(!title)return titleField.focus()
     const due=$('#due').value
     const time=due?$('#time').value:''
     state.tasks[index]={...t,title,due,time,owner:$('#owner').value.trim(),done:!!t.done,notified:due===t.due&&time===(t.time||'')?t.notified:false}
     save();modal.close();render();remind()
   }
-  if(t.title)$('#removeTask').onclick=()=>{state.tasks.splice(index,1);save();modal.close();render()}
+  if(t.title)$('#removeTask').onclick=()=>remove(state.tasks,index)
 }
 function keep(doc){
   const {project,tasks}=doc.result
   let added=0
   for(const t of tasks){
-    if(state.tasks.some(old=>old.project===project && old.title===t.title && old.owner===t.owner && old.due===t.due && (old.time||'')===(t.time||'')))continue
+    if(state.tasks.some(old=>sameTask(old,{...t,project})))continue
     state.tasks.push({...t,project,done:false})
     added++
   }
@@ -267,6 +327,7 @@ const actions={
     render()
   },
   keep:()=>keep(docs.get(active)),
+  restore:undo,
   newTask:()=>editTask(state.tasks.length),
   draft:()=>createDraft(page==='review'?docs.get(active)?.result:null),
   back:()=>go('drafts'),
@@ -289,7 +350,7 @@ document.addEventListener('click',async event=>{
     if(data.draft)go('drafts',state.drafts[data.draft].id)
     if(data.remove){
       dialog('<h3>移除这份草稿？</h3><p>已导出的文件会保留。</p><button id="confirm">移除草稿</button>')
-      $('#confirm').onclick=()=>{state.drafts.splice(Number(data.remove),1);save();modal.close();render()}
+      $('#confirm').onclick=()=>remove(state.drafts,Number(data.remove))
     }
     if(Object.hasOwn(actions,button.id))await actions[button.id]()
   }catch(error){toast(error.message)}
@@ -335,6 +396,9 @@ window.addEventListener('beforeunload',event=>{
   })
 })
 document.addEventListener('keydown',event=>{
+  if(event.ctrlKey && event.key.toLowerCase()==='z' && !modal.open && !event.target.matches('textarea,input') && removed.length){
+    event.preventDefault();undo()
+  }
   if(event.ctrlKey&&event.key.toLowerCase()==='o'&&!modal.open){event.preventDefault();openBatch()}
 })
 document.addEventListener('paste',event=>{
