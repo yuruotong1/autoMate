@@ -99,7 +99,7 @@ struct Mini:View {
                     }.accessibilityLabel("麦克风音量 \(model.inputLevel) / 5")
                 }
             }
-            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : "说话或输入"
+            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : (LocalChecker.hasModel ? "说话或输入":"例如：检查测试记录")
             TextField("",text:Binding(get:{model.input},set:{model.editText($0)}),
                       prompt:Text(hint).foregroundColor(model.listening ? green:.black.opacity(0.5)))
                 .accessibilityLabel("输入任务").font(.system(size:14,weight:.medium))
@@ -264,9 +264,11 @@ struct LibraryView:View {
                 Button{book.redo()}label:{Image(systemName:"arrow.uturn.forward")}
                     .disabled(!book.canRedo).help("重做 ⇧⌘Z").accessibilityLabel("重做")
             }.buttonStyle(.plain)
-            Button{if book.flush(){ai.visible.toggle();if !ai.visible {ai.clear()}}}label:{
-                Label("问 AI",systemImage:"sparkles")
-            }.disabled(!ready)
+            if LocalChecker.hasModel {
+                Button{if book.flush(){ai.visible.toggle();if !ai.visible {ai.clear()}}}label:{
+                    Label("问 AI",systemImage:"sparkles")
+                }.disabled(!ready)
+            }
             Button(book.draft.prepared().isWriting ? "开始写作":"开始指导"){if book.flush(){ai.clear();model.launch(book.draft.prepared())}}
                 .buttonStyle(.borderedProminent).tint(green).disabled(!ready)
         }.padding(.horizontal,24).frame(height:62)

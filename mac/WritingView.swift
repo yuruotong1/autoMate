@@ -145,7 +145,7 @@ struct WritingView:View {
                 if let field=active {
                     VStack(alignment:.leading,spacing:8){
                         Text(verbatim:field.label).font(.system(size:18,weight:.semibold))
-                        if let rule=draft.requirement(field) {
+                        if let rule=draft.requirement(field),draft.advice(step,field)?.contains(rule.expected) != true {
                             Text("项目要求 · "+rule.expected).font(.callout).foregroundStyle(green).textSelection(.enabled)
                         }
                         let advice=draft.advice(step,field)
@@ -185,15 +185,24 @@ struct WritingView:View {
                     }
                 }
                 Divider()
-                if review.busy {
-                    HStack{ProgressView().controlSize(.small);Text("正在本机检查…");Spacer();Button("停止"){review.cancel()}}
+                if LocalChecker.hasModel {
+                    if review.busy {
+                        HStack{ProgressView().controlSize(.small);Text("正在本机检查…");Spacer();Button("停止"){review.cancel()}}
+                    }else{
+                        Button(action:ask){Label("帮我看看这一章",systemImage:"sparkles")}
+                            .disabled(!fields.contains{!draft.text(step,$0).trimmingCharacters(in:.whitespacesAndNewlines).isEmpty})
+                    }
+                    if !review.answer.isEmpty {Text(verbatim:review.answer).lineSpacing(3).textSelection(.enabled)}
+                    if !review.warning.isEmpty {Text(verbatim:review.warning).foregroundStyle(rust)}
+                    Text("只检查本章草稿和写作要点。旧案例不参与检查。").font(.caption).foregroundStyle(.secondary)
                 }else{
-                    Button(action:ask){Label("帮我看看这一章",systemImage:"sparkles")}
-                        .disabled(!fields.contains{!draft.text(step,$0).trimmingCharacters(in:.whitespacesAndNewlines).isEmpty})
+                    let pending=fields.filter{draft.advice(step,$0) != nil}
+                    Text(pending.isEmpty ? "本章已初步填写":"本章待补充 · "+String(pending.count)+" 项").font(.headline)
+                    ForEach(pending,id:\.label){field in
+                        Button(field.label){focus=field.label;ui.last=field.label}
+                    }
+                    Text("按字段要求检查，请自行复核专业结论。").font(.caption).foregroundStyle(.secondary)
                 }
-                if !review.answer.isEmpty {Text(verbatim:review.answer).lineSpacing(3).textSelection(.enabled)}
-                if !review.warning.isEmpty {Text(verbatim:review.warning).foregroundStyle(rust)}
-                Text("只检查本章草稿和写作要点。旧案例不参与检查。").font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
         }.frame(width:286).background(Color(nsColor:.windowBackgroundColor))
     }

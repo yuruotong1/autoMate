@@ -94,6 +94,12 @@ open "assist/.build/桐木.app"
 
 The script builds the native panel, bundles Node and the local MCP tools, signs the bundle ad hoc, verifies its signature and runs layout and workflow smoke tests. It does not notarize or distribute binaries. The app runs without a web server. Skills are saved in local app preferences. The MCP filesystem server exposes only the bundled reference guides to the workflow runner.
 
+### 独立内测包
+
+在 Apple Silicon Mac 的仓库根目录运行 `bash mac/beta.sh`。使用已纳入 Git 的源文件在临时目录构建，下载并校验固定版本的 Node.js，按锁文件安装依赖，附上运行时许可和依赖清单。脚本将压缩包解开，在没有外部 Node 的环境中复测，成功后打印 `assist/.build/beta.*/` 下的输出目录。压缩包与 SHA256 校验文本均留在本地。
+
+此构建使用本机临时签名，未使用 Developer ID，也未公证。它包含核对规则、OCR 和本地工作台，不带个人资料、语义路由权重或生成式聊天模型。无模型时，写作页显示本章待补项，场景编辑器隐藏模型问答入口。已有用户偏好和项目记录仍由同一个应用标识读取。不要同时运行两个版本。
+
 ## 离线测试构建
 
 在支持的 Mac 上，解压后打开桐木即可。无须安装推理环境，无需登录。语音使用系统听写，屏幕图像由 Tesseract 转成文字。内置的 BGE 只负责中文语义匹配。试试输入「帮我看看散会后谁负责，哪天交」。目前语义匹配仅覆盖两条预设技能，改动技能集合时回退到关键词。普通构建不含聊天模型。

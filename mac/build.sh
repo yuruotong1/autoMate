@@ -36,6 +36,8 @@ ICNS
 cp vendor/Marigold/LICENSE "$res/Marigold-LICENSE"
 cp vendor/OpenSkydive/LICENSE "$res/OpenSkydive-LICENSE"
 cp LICENSE "$res/LICENSE"
+if [[ -n "${NODE_NOTICE:-}" ]]; then cp "$NODE_NOTICE" "$res/Node-LICENSE"; fi
+if [[ -n "${DEPENDENCY_NOTICE:-}" ]]; then cp "$DEPENDENCY_NOTICE" "$res/Dependencies.txt"; fi
 cp vendor/HotKey/LICENSE "$res/HotKey-LICENSE"
 cp vendor/OpenQuack/LICENSE "$res/OpenQuack-LICENSE"
 cp mac/Info.plist "$out/Contents/"
@@ -67,7 +69,7 @@ if [ ! -e "$out/Contents/MacOS/node" ]; then cp "$(command -v node)" "$out/Conte
 if [[ -n "${LITERT_LIB:-}" ]]; then
  bash mac/build-chat.sh "$out/Contents"
 fi
-swiftc -O -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 mac/*.swift vendor/HotKey/*.swift -o "$out/Contents/MacOS/Tongmu"
+swiftc -O -file-prefix-map "$PWD"=. -debug-prefix-map "$PWD"=. -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 mac/*.swift vendor/HotKey/*.swift -o "$out/Contents/MacOS/Tongmu"
 codesign --force -s - "$out/Contents/MacOS/node"
 codesign --force -s - "$out"
 codesign --verify --deep --strict "$out"

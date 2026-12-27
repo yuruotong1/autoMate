@@ -6,6 +6,15 @@ struct Finding:Decodable {let state:String;var completed:Bool?,evidence:String?,
 // A single JSONL session per observation. All I/O and idle cleanup are serialized.
 // Manual commands have their own short-lived sessions and never queue behind OCR.
 final class LocalChecker {
+    static let hasModel:Bool = {
+        guard let binary=Bundle.main.executableURL,let resources=Bundle.main.resourceURL else{return false}
+        let bin=binary.deletingLastPathComponent()
+        let support=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first
+        let model="gemma-4-E2B-it.litertlm"
+        let locations=[resources,Bundle.main.bundleURL.deletingLastPathComponent(),support?.appendingPathComponent("桐木/Models")]
+        return FileManager.default.isExecutableFile(atPath:bin.appendingPathComponent("LocalChat").path) &&
+            locations.compactMap{$0}.contains{FileManager.default.isReadableFile(atPath:$0.appendingPathComponent(model).path)}
+    }()
     private let queue = DispatchQueue(label:"studio.local-checker",qos:.utility)
     // The serial I/O queue may be blocked in a read. Signal only this instance's
     // active bridge, which cancels its current inference and remains reusable.

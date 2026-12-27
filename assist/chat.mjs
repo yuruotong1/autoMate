@@ -26,9 +26,9 @@ export async function reply(text,history,signal,jpeg,skill=false){
  const model=[join(bin,'../Resources',name),join(bin,'../../..',name),join(homedir(),'Library/Application Support/桐木/Models',name)].find(p=>existsSync(p))
  const basic=answer=>({state:'chat',answer,via:'basic'})
  if(!model||!existsSync(helper)){
-  if(skill)return basic('此版本未启用本地模型，暂时无法解读技能。')
+  if(skill)return basic('当前版本支持按场景核对字段。请打开工作台，选择文件或粘贴正文。')
   if(/^(你好呀?|您好|嗨|哈喽|在吗|hi|hello)[！!？?。\s]*$/i.test(text.trim()))return basic('你好，我是桐木。可以帮你检查会议纪要和测试记录。')
-  return basic('这台设备还没有启用本地聊天。点「…」可以直接使用技能。')
+  return basic('可以输入「检查测试记录」或「检查会议纪要」。要核对文档或跟进待办，请打开左侧的工作台。')
  }
  if(skill && Buffer.byteLength(text)>20000)return basic('资料过长，请分成几个技能后再问。')
  if(!skill && text.length>(jpeg?1400:650))return basic('这段话有点长，请分段发给我。')
