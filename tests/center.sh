@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p assist/.build
 tmp=$(mktemp -d "$PWD/assist/.build/center.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+node assist/live/train.mjs "$tmp/live-model.json"
 node --input-type=module -e "import {DEFAULTS} from './studio-model.mjs';console.log(JSON.stringify(DEFAULTS))" > "$tmp/samples.json"
 printf '产品名称：记录仪\n软件版本：v2\n测试环境：空载\n预期结果：测量误差小于1度\n实际结果：通过\n证据编号：待补充\n' > "$tmp/record.txt"
 printf '会议时间：上午\n参会人员：小周\n会议议题：审核\n负责人：小周\n截止日期：2024-01-02\n待办事项：补交记录\n' > "$tmp/QB-12 会议纪要.txt"

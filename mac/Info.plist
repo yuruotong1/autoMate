@@ -7,7 +7,7 @@
 <key>CFBundleName</key><string>桐木</string>
 <key>CFBundleDisplayName</key><string>桐木</string>
 <key>CFBundleVersion</key><string>29</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
+<key>CFBundleShortVersionString</key><string>0.7.0</string>
 <key>CFBundleDocumentTypes</key>
 <array><dict>
     <key>CFBundleTypeName</key><string>核对材料</string>

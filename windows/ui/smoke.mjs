@@ -5,6 +5,8 @@ import {wordFile,readDocument} from './documents.mjs'
 export async function test(){
   const click=selector=>document.querySelector(selector).click()
   const expect=text=>{if(!document.body.textContent.includes(text))throw Error('Missing '+text)}
+  if(document.querySelector('#live').checkVisibility()||!document.querySelector('main').checkVisibility())
+    throw Error('Unexpected follow panel on launch')
   expect('2 项待核对')
   click('#after')
   expect('已核对 6 项')
@@ -54,4 +56,14 @@ export async function test(){
   const raw=pdf+'xref\n0 6\n0000000000 65535 f \n'+offsets+'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n'+pdf.length+'\n%%EOF'
   if(!(await readDocument('test.pdf',new TextEncoder().encode(raw))).includes('Tongmu'))throw Error('Offline PDF failed')
   console.log('PASS offline PDF')
+}
+
+export async function waitForHint(text){
+  const end=Date.now()+16000
+  while(Date.now()<end){
+    const watching=document.body.classList.contains('watching')
+    if(text ? watching&&document.querySelector('#live-title').textContent.includes(text) : !watching)return
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  throw Error('Live hint timeout '+text+' / '+document.querySelector('#live-title').textContent+' / '+document.querySelector('#message').textContent)
 }

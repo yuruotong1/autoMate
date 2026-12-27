@@ -87,6 +87,41 @@ func verifyScreen() throws {
     let forbidden=WorkFollow(center:center,access:{false},front:{fatalError("read without permission")})
     forbidden.start()
     precondition(!forbidden.enabled && forbidden.denied)
+    let page=WorkWindow(app:"com.apple.Safari",pid:1,id:2,title:"工作台",frame:.zero)
+    func evaluate(_ text:String,scene:String?=nil)->WorkReport {
+        let lines=(["工作台"]+text.components(separatedBy:"\n")).map{ScreenLine(text:$0,rect:.zero)}
+        return WorkSnapshot.inspect(page,lines:lines,center:center,binding:WorkBinding(project:nil,scene:scene)).report
+    }
+    for (text,field) in [("回归 验证 结果 正常","实际结果"),("请小周尽快提交复核材料","截止日期"),("抽取若干样品重复测量","验证设计")] {
+        let report=evaluate(text)
+        precondition(report.issues.map(\.field)==[field] && report.issues.first?.line==2,text)
+        precondition(report.partial && report.project==nil && report.actions==nil)
+    }
+    for text in ["回归验证结果正常，实测误差 0.2 ℃","抽取十份样品重复测量三次","请小周周五前尽快提交复核材料","测试记录","示例 回归验证结果正常","回归测试未通过"] {
+        precondition(evaluate(text).issues.isEmpty,text)
+    }
+    precondition(evaluate("回归验证结果正常\n实测偏差 0.2 mm").issues.isEmpty)
+    precondition(evaluate("请小周尽快提交复核材料\n截止日期：2027-01-02").issues.isEmpty)
+    precondition(evaluate("回归验证结果正常",scene:"plan").issues.isEmpty)
+    let cases=try JSONDecoder().decode([String:[String]].self,
+        from:Data(contentsOf:URL(fileURLWithPath:"tests/live-cases.json")))
+    let labelsByScene=["test":"实际结果","meeting":"截止日期","plan":"验证设计","none":""]
+    for (scene,pages) in cases {
+        for pageText in pages {
+            let actual=evaluate(pageText).issues.first?.field ?? ""
+            precondition(actual==labelsByScene[scene],"Unexpected suggestion for "+pageText+" / "+actual)
+        }
+    }
+    print("PASS shared Chinese page regression cases")
+    precondition(PageAdvice.sensitive("P a s s w o r d") && PageAdvice.sensitive("验 证 码"))
+    var selectedPage:WorkWindow?=page
+    let browser=WorkFollow(center:center,access:{true},front:{fatalError()},browser:{selectedPage})
+    browser.start(web:true)
+    precondition(browser.enabled)
+    selectedPage=WorkWindow(app:page.app,pid:page.pid,id:page.id,title:"新标签页",frame:.zero)
+    browser.poll()
+    precondition(!browser.enabled && browser.snapshot==nil)
+    print("PASS local page advice across three scenes, corrections, browser title change and stop")
     let labels=Set(center.scenes.flatMap(\.checks).map(\.label))
     let split=WorkScreen.arrange([
         ScreenLine(text:"通过",rect:CGRect(x:0.25,y:0.103,width:0.08,height:0.04)),

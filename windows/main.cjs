@@ -76,6 +76,7 @@ function handlers(){
       return fn(...args)
     })
   }
+  const setProbe=require('./live.cjs').enablePicker(win,start,handle,smoke)
   handle('load',()=>({...store.load(),version:config.version+' · '+config.build,updates:!!config.key}))
   handle('save',state=>store.save(state))
   handle('open',async()=>{
@@ -128,16 +129,15 @@ function handlers(){
       app.quit()
     }finally{installing=false}
   })
+  return setProbe
 }
 app.whenReady().then(async()=>{
   protocol.handle('tongmu',serve)
-  session.defaultSession.setPermissionRequestHandler((_web,_perm,reply)=>reply(false))
-  session.defaultSession.setPermissionCheckHandler(()=>false)
   Menu.setApplicationMenu(null)
-  handlers()
   win=new BrowserWindow({width:1040,height:748,minWidth:780,minHeight:580,title:'桐木',
     show:false,icon:path.join(__dirname,'generated/icon.png'),
     webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,preload:path.join(__dirname,'preload.cjs')}})
+  const setProbe=handlers()
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   win.webContents.on('will-navigate',event=>event.preventDefault())
   if(smoke)win.webContents.on('console-message',event=>console.log(event.message))
@@ -146,6 +146,21 @@ app.whenReady().then(async()=>{
   win.show()
   if(smoke){
     await win.webContents.executeJavaScript("import('./smoke.mjs').then(m=>m.test())")
+    const probe=new BrowserWindow({width:860,height:380,show:false,webPreferences:{sandbox:true,backgroundThrottling:false}})
+    // Keep the test independent of the runner's installed CJK fonts.
+    const image=fs.readFileSync(path.join(__dirname,'ui/live-probe.png')).toString('base64')
+    await probe.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<title>Test page</title><body style="font:32px sans-serif;padding:20px"><img src="data:image/png;base64,'+image+'"></body>'))
+    probe.showInactive()
+    setProbe(probe)
+    const run=script=>win.webContents.executeJavaScript(script,true)
+    await run("document.querySelector('#follow').click()")
+    await run("import('./smoke.mjs').then(m=>m.waitForHint('实际结果'))")
+    await probe.webContents.executeJavaScript("document.body.textContent='TEST 0.2 mm'")
+    await run("import('./smoke.mjs').then(m=>m.waitForHint('已核对'))")
+    await probe.webContents.executeJavaScript("document.title='Another page'")
+    await run("import('./smoke.mjs').then(m=>m.waitForHint(null))")
+    probe.destroy()
+    console.log('PASS local live capture, advice, edit and tab change')
     console.log('PASS desktop workflow')
     app.exit(0)
   }

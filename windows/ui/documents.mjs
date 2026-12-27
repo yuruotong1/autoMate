@@ -64,17 +64,7 @@ async function readImage(bytes){
   const pixels=bitmap.width*bitmap.height
   bitmap.close()
   if(pixels>24000000)throw Error('图片太大，请截取需要核对的部分')
-  if(!window.Tesseract)await new Promise((resolve,reject)=>{
-    const script=document.createElement('script')
-    script.onload=resolve
-    script.onerror=reject
-    script.src=assets+'tesseract.min.js'
-    document.head.append(script)
-  })
-  const worker=await window.Tesseract.createWorker(['chi_sim','eng'],1,{
-    workerPath:assets+'worker.min.js',corePath:assets+'core.wasm.js',
-    langPath:assets.slice(0,-1),workerBlobURL:false,cacheMethod:'none'
-  })
+  const worker=await createOCR()
   try{return (await worker.recognize(blob)).data.text.replace(/(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff：:])/g,'')}
   finally{await worker.terminate()}
 }
@@ -89,4 +79,18 @@ export async function readDocument(name,bytes){
   if(bytes[0]===255 && bytes[1]===254)return new TextDecoder('utf-16le').decode(bytes)
   try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
   catch{return new TextDecoder('gb18030',{fatal:true}).decode(bytes)}
+}
+
+export async function createOCR(languages=['chi_sim','eng']){
+  if(!window.Tesseract)await new Promise((resolve,reject)=>{
+    const script=document.createElement('script')
+    script.onload=resolve
+    script.onerror=reject
+    script.src=assets+'tesseract.min.js'
+    document.head.append(script)
+  })
+  return window.Tesseract.createWorker(languages,1,{
+    workerPath:assets+'worker.min.js',corePath:assets+'core.wasm.js',
+    langPath:assets.slice(0,-1),workerBlobURL:false,cacheMethod:'none'
+  })
 }

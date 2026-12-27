@@ -1,3 +1,4 @@
+import {setupLive} from './live.mjs'
 import {scenes,review,summary,example,localDay,quickTask} from './review.mjs'
 import {readDocument,wordFile} from './documents.mjs'
 const $=selector=>document.querySelector(selector)
@@ -396,25 +397,31 @@ window.addEventListener('beforeunload',event=>{
   })
 })
 document.addEventListener('keydown',event=>{
+  if(document.body.classList.contains('watching'))return
   if(event.ctrlKey && event.key.toLowerCase()==='z' && !modal.open && !event.target.matches('textarea,input') && removed.length){
     event.preventDefault();undo()
   }
   if(event.ctrlKey&&event.key.toLowerCase()==='o'&&!modal.open){event.preventDefault();openBatch()}
 })
 document.addEventListener('paste',event=>{
+  if(document.body.classList.contains('watching')){event.preventDefault();return}
   if(modal.open||event.target.matches('textarea,input'))return
   event.preventDefault()
   const data=event.clipboardData
   if(data.files.length)openBatch([...data.files])
   else openBatch([{name:'粘贴的文字',text:data.getData('text/plain')}])
 })
-document.addEventListener('dragover',event=>{event.preventDefault();if(!modal.open)$('#drop').hidden=false})
+document.addEventListener('dragover',event=>{
+  event.preventDefault()
+  if(!modal.open&&!document.body.classList.contains('watching'))$('#drop').hidden=false
+})
 document.addEventListener('dragleave',event=>{if(!event.relatedTarget)$('#drop').hidden=true})
 document.addEventListener('drop',event=>{
   event.preventDefault()
   $('#drop').hidden=true
-  if(!modal.open)openBatch([...event.dataTransfer.files])
+  if(!modal.open&&!document.body.classList.contains('watching'))openBatch([...event.dataTransfer.files])
 })
+setupLive(toast)
 api.onTasks(()=>go('tasks'))
 $('#update').hidden=!updates
 render()

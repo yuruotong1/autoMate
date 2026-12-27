@@ -39,7 +39,7 @@ jobs:
       - name: Check workspace, file rechecks and recovery
         run: |
           bash tests/workspace.sh
-          bash tests/center.sh
+          bash tests/center.sh --live
           bash tests/upgrade.sh
       - name: Create disposable test key
         run: |
