@@ -34,7 +34,7 @@ private struct TaskReminder:View {
         VStack(alignment:.leading,spacing:9){
             HStack{
                 Label(early ? "桐木 · 即将到期":"桐木 · 已到期",systemImage:"bell.fill").foregroundStyle(.teal)
-                if let due=task.due {Text(due,format:.dateTime.month().day().hour().minute()).foregroundStyle(.secondary)}
+                if let due=task.due {Text(WorkTodo.timeLabel(due)).foregroundStyle(.secondary)}
                 Spacer()
                 Button(action:dismiss){Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("关闭提示")
             }.font(.caption)

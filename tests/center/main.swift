@@ -365,3 +365,56 @@ func intake() throws {
     print("PASS direct paste, project creation and name enrichment, overlap, no sample/OCR promotion, provenance and deliberate blank")
 }
 try intake()
+
+func personalNotes()throws {
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let file=root.appendingPathComponent("notes.json")
+    let model=Assistant()
+    model.pages=Skill.samples()
+    let center=WorkCenter(model:model,store:file)
+    let sample="""
+    会议纪要
+    行动项：
+    - 小林负责整理日志，2028年3月8日前完成。
+    - [ ] 小周：明天核对样品
+    - [x] 会议室已预订
+    - 不用再回复
+    - [ ] 收集照片，截止日期：2028-03-09 14:00
+    ## 其他
+    - 下次例会
+    """
+    let lines=WorkMinutes.suggestions(["会议纪要","小林负责核对试验结果","小明不负责订餐","- 已完成审核"])
+    precondition(lines.count==1 && lines.first?.title=="核对试验结果")
+    center.receiveText(sample)
+    let source=center.inbox[0]
+    let suggestions=center.suggestedTasks(for:source)
+    precondition(suggestions.count==3,"wrong note candidates: "+String(describing:suggestions))
+    precondition(suggestions[0].owner=="小林" && suggestions[0].title=="整理日志" && suggestions[0].line==3)
+    precondition(suggestions[1].deadline=="" && suggestions[1].title=="明天核对样品")
+    precondition(suggestions[2].deadline=="2028-03-09 14:00")
+    precondition(center.ledger.projects.isEmpty && center.ledger.todos.isEmpty)
+    center.keepNote(source,suggestions[0])
+    center.keepNote(source,suggestions[0])
+    let due=WorkLedger.parseDate("2028-03-08 17:00")!
+    precondition(WorkTodo.timeLabel(due,now:WorkLedger.parseDate("2027-12-30")!).contains("2028"))
+    let tasks=try WorkLedger.load(file).todos
+    precondition(tasks.count==1 && tasks[0].due==due && tasks[0].project==WorkTodo.personal)
+    let fresh=WorkCenter(model:model,store:file)
+    fresh.receiveText(sample)
+    precondition(fresh.suggestedTasks(for:source).count==2)
+    fresh.receiveText("历史样例 "+sample)
+    precondition(fresh.noteSource==nil && fresh.noteSummary(source)=="识别到 3 条待办" && fresh.suggestedTasks(for:source).count==2)
+    fresh.receiveText(sample,image:true)
+    precondition(fresh.noteSource==nil)
+    fresh.receiveText("会议纪要\n待办事项：校准仪表\n负责人：小周\n截止日期：2028-03-10")
+    let report=fresh.inbox[0]
+    precondition(report.partial && fresh.suggestedTasks(for:report).count==1)
+    fresh.keepNote(report,fresh.suggestedTasks(for:report)[0])
+    let project=WorkProject(name:"仪表复核",code:"TS-17")
+    precondition(fresh.change{try $0.setProject(project)})
+    fresh.classify(report.id,project:project.id,scene:report.sceneID)
+    fresh.checkAsDocument(report.id)
+    precondition(fresh.ledger.todos.count==2 && fresh.ledger.reports.count==1 && fresh.noteSource==nil)
+    print("PASS ordinary minutes, checklists, partial notes, source, cross-year date, single click and reclassification")
+}
+try personalNotes()

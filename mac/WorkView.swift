@@ -51,7 +51,7 @@ struct WorkView:View {
         return Button{center.selection=project;section=0;query=""}label:{
             HStack(spacing:10) {
                 Image(systemName:icon).frame(width:18)
-                Text(text).lineLimit(1)
+                Text(text).lineLimit(1).truncationMode(.middle).help(text)
                 Spacer(minLength:2)
                 let count=center.ledger.todos.filter{!$0.done && (project==nil || project==$0.project)}.count
                 if count>0 {Text(String(count)).font(.caption.monospacedDigit())}
@@ -121,7 +121,8 @@ struct WorkView:View {
     }
     private func reportRow(_ raw:WorkReport)->some View {
         let report=center.ledger.compared(raw)
-        let issues=report.issues.count
+        let note=center.noteSummary(report)
+        let issues=note==nil ? report.issues.count:0
         let pending=center.inbox.contains{$0.id==raw.id}
         let group=center.ledger.projects.first{$0.id==report.project}?.name
         return Button{sheet = .review(raw)}label:{
@@ -130,15 +131,15 @@ struct WorkView:View {
                     .frame(width:36,height:41).background(pine.opacity(0.065),in:RoundedRectangle(cornerRadius:8))
                 VStack(alignment:.leading,spacing:5) {
                     Text(report.title).font(.system(size:14,weight:.medium)).lineLimit(1).truncationMode(.middle)
-                    Text((report.reference ? "仅供参考":pending ? "待归类":group ?? "未归类")+"  ·  "+report.scene)
+                    Text(note != nil ? "笔记 · 查看原文":(report.reference ? "仅供参考":pending ? "待归类":group ?? "未归类")+"  ·  "+report.scene)
                         .foregroundStyle(muted).font(.caption).lineLimit(1)
-                    if let first=report.issues.first {
+                    if note==nil,let first=report.issues.first {
                         Text(first.field+" · "+first.message).font(.callout).foregroundStyle(amber).lineLimit(2).padding(.bottom,4)
                     }
                 }
                 Spacer()
                 VStack(alignment:.trailing,spacing:4){
-                    Text(issues>0 ? "\(issues) 项待核对":report.checked==0 ? "未匹配字段":"已核对 \(report.checked) 项")
+                    Text(note ?? (issues>0 ? "\(issues) 项待核对":report.checked==0 ? "未匹配字段":"已核对 \(report.checked) 项"))
                         .foregroundStyle(issues>0 ? amber:muted)
                     Text(report.date,format:.dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(muted)
                 }
@@ -165,13 +166,13 @@ struct WorkView:View {
                         Text("原文有变 · 已暂停").foregroundStyle(amber)
                     }else if let due=t.due {
                         VStack(alignment:.trailing,spacing:4){
-                            Text(due,format:.dateTime.month().day().hour().minute()).foregroundStyle(due<Date() && !t.done ? amber:muted)
+                            Text(WorkTodo.timeLabel(due)).foregroundStyle(due<Date() && !t.done ? amber:muted)
                             if let snooze=t.snoozedUntil,!t.done,t.reminded==nil {
                                 Text("稍后提醒 "+snooze.formatted(.dateTime.hour().minute())).font(.caption).foregroundStyle(muted)
                             }
                         }
                     }else if t.timeUnclear==true && !t.done {
-                        Text("补充提醒时间").foregroundStyle(amber)
+                        Text("未设提醒").foregroundStyle(amber)
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -218,8 +219,8 @@ struct WorkView:View {
     @ViewBuilder private var content:some View {
         if section==0 {
             if reports.isEmpty && query.isEmpty && selected==nil {starter}
-            if let selected,query.isEmpty {
-                ForEach(center.writing){skill in documentRow(skill,project:selected)}
+            if let source=center.noteSource,query.isEmpty,reports.contains(where:{$0.id==source.id}){
+                NoteSuggestions(center:center,report:source)
             }
             if let item=todo.first(where:{!$0.done && $0.sourceMissing != true}) {
                 HStack{title("下一件事");Spacer();Button("全部待办"){section=1}.buttonStyle(.plain).foregroundStyle(pine)}
@@ -237,7 +238,21 @@ struct WorkView:View {
                 Text(query.isEmpty ? "拖入 Word、PDF、文本或截图开始核对。":"没有匹配的核对记录。")
                     .foregroundStyle(muted).padding(.top,6)
             }
-            ForEach(reports){r in reportRow(r);Divider()}
+            ForEach(reports.prefix(1)){r in reportRow(r);Divider()}
+            if let selected,query.isEmpty {
+                ForEach(center.writing){skill in
+                    let scene=skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString
+                    if reports.contains(where:{$0.sceneID==scene}) || center.ledger.draft(selected.id,skill.id) != nil {
+                        documentRow(skill,project:selected)
+                    }else{
+                        Button{
+                            launch(scene)
+                        }label:{Label("撰写"+skill.name,systemImage:"square.and.pencil")}
+                        .buttonStyle(.plain).foregroundStyle(pine).padding(.vertical,6)
+                    }
+                }
+            }
+            ForEach(reports.dropFirst()){r in reportRow(r);Divider()}
             if selected==nil && query.isEmpty {
                 DisclosureGroup("浏览全部场景",isExpanded:$showScenes){
                     ForEach(center.scenes){ s in
@@ -341,6 +356,32 @@ struct WorkView:View {
             case .task(let t):TaskForm(center:center,task:t)
             case .review(let r):ReportDetail(center:center,original:r)
             }
+        }
+    }
+}
+
+private struct NoteSuggestions:View {
+    @ObservedObject var center:WorkCenter
+    let report:WorkReport
+    var body:some View {
+        let items=center.suggestedTasks(for:report)
+        if !items.isEmpty {
+            VStack(alignment:.leading,spacing:10){
+                Text("可跟进的事项").font(.headline)
+                ForEach(items,id:\.line){action in
+                    HStack(spacing:12){
+                        VStack(alignment:.leading,spacing:4){
+                            Text(action.title).fixedSize(horizontal:false,vertical:true)
+                            let date=WorkLedger.parseDate(action.deadline).map{WorkTodo.timeLabel($0)} ?? (action.deadline.isEmpty ? "未设提醒":action.deadline+" · 未设提醒")
+                            Text([action.owner,date,"第 "+String(action.line)+" 行"].filter{!$0.isEmpty}.joined(separator:" · "))
+                                .foregroundStyle(muted).font(.caption)
+                        }
+                        Spacer()
+                        Button(report.project==nil ? "记到个人待办":"记到项目待办"){center.keepNote(report,action)}
+                            .help("单独记录这件事，之后可在待办中修改或移除。")
+                    }
+                }
+            }.padding(15).background(pine.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
         }
     }
 }
@@ -500,48 +541,62 @@ private struct ReportDetail:View {
                 Spacer()
                 Button("完成"){dismiss()}.keyboardShortcut(.defaultAction)
             }
-            Text(current.scene+"   ·   "+current.summary).foregroundStyle(pine)
-            assignment
-            Divider()
-            ScrollView{
-                VStack(alignment:.leading,spacing:12){
-                    if current.partial {
-                        HStack{
-                            Text("仅检查可见字段。").foregroundStyle(muted)
-                            if ready && current.id.hasPrefix("paste:"){
-                                Button("按完整文档查漏"){center.checkAsDocument(current.id)}
+            if let note=center.noteSummary(current) {
+                Text(note).foregroundStyle(pine)
+                Divider()
+                ScrollView{
+                    VStack(alignment:.leading,spacing:16){
+                        NoteSuggestions(center:center,report:current)
+                        Text("原文").font(.headline)
+                        Text(center.sampleText(current.id) ?? "").textSelection(.enabled)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }
+            }else{
+                Text(current.scene+"   ·   "+current.summary).foregroundStyle(pine)
+                assignment
+                Divider()
+                ScrollView{
+                    VStack(alignment:.leading,spacing:12){
+                        NoteSuggestions(center:center,report:current)
+                        if current.partial {
+                            HStack{
+                                Text("仅检查可见字段。").foregroundStyle(muted)
+                                if ready && current.id.hasPrefix("paste:"){
+                                    Button("按完整文档查漏"){center.checkAsDocument(current.id)}
+                                }
                             }
                         }
-                    }
-                    if let actions=current.actions,!actions.isEmpty {
-                        Text("识别到 "+String(actions.count)+" 条待办").font(.headline)
-                        ForEach(actions,id:\.line){action in
-                            VStack(alignment:.leading,spacing:4){
-                                Text(action.title)
-                                Text(["第 "+String(action.line)+" 行",action.owner.isEmpty ? "负责人待补":action.owner,action.deadline.isEmpty ? "日期待补":action.deadline].joined(separator:" · ")).font(.caption).foregroundStyle(muted)
+                        if let actions=current.actions,!actions.isEmpty {
+                            Text("识别到 "+String(actions.count)+" 条待办").font(.headline)
+                            ForEach(actions,id:\.line){action in
+                                VStack(alignment:.leading,spacing:4){
+                                    Text(action.title)
+                                    Text(["第 "+String(action.line)+" 行",action.owner.isEmpty ? "负责人待补":action.owner,action.deadline.isEmpty ? "日期待补":action.deadline].joined(separator:" · ")).font(.caption).foregroundStyle(muted)
+                                }
                             }
                         }
-                    }
-                    if current.issues.isEmpty{
-                        Text(current.checked==0 ? "请检查场景和字段格式。":"这些字段未发现规则内问题，仍需核对原件和专业结论。")
-                            .padding(.vertical,14)
-                    }
-                    ForEach(current.issues){issue in
-                        VStack(alignment:.leading,spacing:7) {
-                            Label(issue.field+" · "+issue.message,systemImage:"exclamationmark.circle.fill")
-                                .foregroundStyle(amber).fontWeight(.medium)
-                            Text(issue.evidence).textSelection(.enabled)
-                            if !issue.advice.isEmpty{Text(issue.advice).foregroundStyle(muted).textSelection(.enabled)}
-                            Text("依据  "+issue.source).font(.caption).foregroundStyle(pine).textSelection(.enabled)
-                        }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
-                         .background(amber.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
-                    }
-                    if let body=center.sampleText(current.id) {
-                        DisclosureGroup("本次核对原文",isExpanded:$editing){
-                            Text(body).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,8)
+                        if current.issues.isEmpty{
+                            Text(current.checked==0 ? "请检查场景和字段格式。":"这些字段未发现规则内问题，仍需核对原件和专业结论。")
+                                .padding(.vertical,14)
                         }
-                    }
-                }.padding(.vertical,4)
+                        ForEach(current.issues){issue in
+                            VStack(alignment:.leading,spacing:7) {
+                                Label(issue.field+" · "+issue.message,systemImage:"exclamationmark.circle.fill")
+                                    .foregroundStyle(amber).fontWeight(.medium)
+                                Text(issue.evidence).textSelection(.enabled)
+                                if !issue.advice.isEmpty{Text(issue.advice).foregroundStyle(muted).textSelection(.enabled)}
+                                Text("依据  "+issue.source).font(.caption).foregroundStyle(pine).textSelection(.enabled)
+                            }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
+                             .background(amber.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
+                        }
+                        if let body=center.sampleText(current.id) {
+                            DisclosureGroup("本次核对原文",isExpanded:$editing){
+                                Text(body).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,8)
+                            }
+                        }
+                    }.padding(.vertical,4)
+                }
             }
             Divider()
             HStack{

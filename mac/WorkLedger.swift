@@ -20,6 +20,12 @@ struct WorkTodo: Codable, Identifiable, Equatable {
     var commandKey:String?
     var created:Date?
     var timeUnclear:Bool?
+    static func timeLabel(_ date:Date,now:Date=Date())->String {
+        if Calendar.current.isDate(date,equalTo:now,toGranularity:.year) {
+            return date.formatted(.dateTime.month().day().hour().minute())
+        }
+        return date.formatted(.dateTime.year().month().day().hour().minute())
+    }
     var nextAlert:Date? {
         guard !done,reminded==nil,sourceMissing != true,let due else{return nil}
         if let snoozedUntil{return snoozedUntil}
@@ -189,6 +195,9 @@ struct WorkLedger: Codable {
         for action in actions {
             let name=WorkReview.clean(action.title)
             guard dismissedActions?[source]?.contains(name) != true else{continue}
+            // A note saved by hand remains independent when the material is
+            // later assigned to a project or reviewed as a full document.
+            if todos.contains(where:{$0.commandKey==Self.noteKey(source,action)}) {continue}
             let previous=todos.first{$0.project==project && $0.source==source && WorkReview.clean($0.sourceTitle ?? $0.title)==name}
             guard previous?.done != true,previous?.manual != true else{continue}
             var task=previous ?? WorkTodo(project:project,title:action.title,source:source)
@@ -201,6 +210,9 @@ struct WorkLedger: Codable {
                 (deadline==nil && !action.deadline.isEmpty ? " · 日期待确认 "+action.deadline:"")
             changeTask(task,now:report.date)
         }
+    }
+    static func noteKey(_ source:String,_ action:MeetingAction)->String {
+        "note:"+source+"#"+WorkReview.clean(action.title)+"#"+WorkReview.clean(action.owner)
     }
     static func parseDate(_ raw:String)->Date? {
         var s=raw.trimmingCharacters(in:.whitespacesAndNewlines).precomposedStringWithCompatibilityMapping

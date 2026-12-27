@@ -69,6 +69,8 @@ final class WorkCenter:ObservableObject {
     @Published private(set) var alertEarly=false
     @Published var taskListRequest=0
     @Published private(set) var intakeRequest=0
+    @Published private var notes=[String:[MeetingAction]]()
+    private(set) var noteSource:WorkReport?
     var reminder:((WorkTodo?,Bool,Int)->Void)?
     lazy var follow=WorkFollow(center:self)
     private var inputs=[String:WorkInput]()
@@ -165,9 +167,54 @@ final class WorkCenter:ObservableObject {
             task.timeUnclear=request.needsTime
             guard change({$0.changeTask(task,now:now)}) else{return "未能保存待办。"+message}
         }
-        let when=task.due.map{$0.formatted(.dateTime.month().day().hour().minute())+" 提醒"} ??
+        let when=task.due.map{WorkTodo.timeLabel($0)+" 提醒"} ??
             (task.timeUnclear==true ? "时间待确认，尚未安排提醒":"未设提醒")
         return (duplicate==nil ? "已记下":"已经记过")+" · "+projectName(group)+"\n"+task.title+"\n"+when
+    }
+    func noteSummary(_ report:WorkReport)->String? {
+        guard report.checked==0 || (report.checked==report.issues.count && report.issues.allSatisfy({$0.kind == .absent})),
+              let items=notes[report.id],!items.isEmpty else{return nil}
+        return "识别到 "+String(items.count)+" 条待办"
+    }
+    func suggestedTasks(for report:WorkReport)->[MeetingAction] {
+        guard let items=notes[report.id] else{return []}
+        return items.filter{action in
+            let key=WorkLedger.noteKey(report.id,action)
+            let deadline=WorkLedger.parseDate(action.deadline)
+            return !ledger.todos.contains{task in
+                task.commandKey==key ||
+                (task.title==action.title && task.due==deadline && task.owner==action.owner &&
+                 task.project==(report.project ?? WorkTodo.personal))
+            }
+        }
+    }
+    func keepNote(_ report:WorkReport,_ action:MeetingAction,now:Date=Date()){
+        guard let latest=inbox.first(where:{$0.id==report.id}) ?? ledger.reports.first(where:{$0.id==report.id}),
+              latest.project==report.project,suggestedTasks(for:latest).contains(action) else{return}
+        var task=WorkTodo(project:report.project ?? WorkTodo.personal,title:action.title,owner:action.owner,
+            evidence:report.title+" · 第 "+String(action.line)+" 行",manual:true,
+            commandKey:WorkLedger.noteKey(report.id,action),created:now)
+        let deadline=WorkLedger.parseDate(action.deadline)
+        task.reschedule(deadline,now:now)
+        task.timeUnclear=deadline==nil
+        change{$0.changeTask(task,now:now)}
+    }
+    private func suggest(_ input:WorkInput,_ report:WorkReport) {
+        noteSource=nil
+        if notes[input.key] != nil {notes[input.key]=nil}
+        guard !report.reference,!input.key.hasPrefix("image:"),!input.partial || input.key.hasPrefix("paste:"),
+              ledger.pendingKeys?.contains(input.key) != true else{return}
+        var matches=[MeetingAction]()
+        if report.project==nil || report.partial {
+            var full=input
+            full.partial=false
+            let probe=report.partial ? WorkReview.inspect(full,scenes:scenes,projects:ledger.projects,binding:ledger.bindings[input.key]):report
+            matches=probe.actions ?? []
+        }
+        if matches.isEmpty && report.actions==nil {
+            matches=WorkMinutes.suggestions(input.lines)
+        }
+        if !matches.isEmpty {noteSource=report;notes[input.key]=Array(matches.prefix(20))}
     }
     func check(_ input:WorkInput,watch:Bool=false,importing:Bool=false){
         inputs[input.key]=input
@@ -199,6 +246,9 @@ final class WorkCenter:ObservableObject {
         inbox.removeAll{$0.id==input.key}
         if !recorded {inbox.insert(report,at:0)}
         if !watch {selection=recorded ? report.project:nil}
+        let active=noteSource
+        suggest(input,report)
+        if watch && active?.id != report.id {noteSource=active}
     }
     func classify(_ key:String,project:UUID?,scene:String?){
         guard let input=inputs[key] else{message="请重新打开原文件后归类。";return}
@@ -211,6 +261,8 @@ final class WorkCenter:ObservableObject {
     @discardableResult func forget(_ key:String)->Bool{
         guard change({$0.forgetReport(key)}) else{return false}
         inbox.removeAll{$0.id==key}
+        notes[key]=nil
+        if noteSource?.id==key {noteSource=nil}
         inputs[key]=nil;sources[key]=nil;stamp[key]=nil;return true
     }
     func removeProject(_ id:UUID)->Bool {
@@ -218,7 +270,8 @@ final class WorkCenter:ObservableObject {
         guard change({$0.remove(id)}) else{return false}
         follow.stop()
         inbox.removeAll{keys.contains($0.id)}
-        for key in keys {inputs[key]=nil;sources[key]=nil;stamp[key]=nil}
+        if noteSource?.project==id {noteSource=nil}
+        for key in keys {inputs[key]=nil;sources[key]=nil;stamp[key]=nil;notes[key]=nil}
         selection=nil
         return true
     }

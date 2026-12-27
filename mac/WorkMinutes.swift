@@ -133,3 +133,50 @@ struct WorkMinutes {
         report.actions=actions
     }
 }
+
+// Lightweight suggestions for ordinary notes, independent of document checks.
+// No relative dates here: "明天" in an old note is not tomorrow on this Mac.
+extension WorkMinutes {
+    static func suggestions(_ rows:[String])->[MeetingAction] {
+        var inList=false,meeting=false
+        var items=[MeetingAction]()
+        let check=#"^(?:[-*•]\s*)?(?:\[\s*\]|☐|□)\s*"#
+        let bullet=#"^(?:[-*•·]|[0-9]{1,3}[.、)])\s*"#
+        let owner=#"^(@?[\p{Han}A-Za-z]{2,12})\s*(?:负责(?!人)|[：:])\s*"#
+        let date=#"(?:[，,；;（(\s]+)(?:截止(?:日期|时间)?[：:]?\s*|于)?([0-9]{4}[-年/][0-9]{1,2}[-月/][0-9]{1,2}日?(?:\s+[0-9]{1,2}[:：][0-9]{2})?)(?:之?前(?:完成|提交)?)?[）)]?$"#
+        func parts(_ pattern:String,_ text:String)->(String,String)? {
+            guard let m=try? NSRegularExpression(pattern:pattern).firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),
+                  let r=Range(m.range(at:1),in:text),let all=Range(m.range,in:text) else{return nil}
+            return (String(text[r]),text.replacingCharacters(in:all,with:"").trimmingCharacters(in:.whitespaces))
+        }
+        for (i,row) in rows.enumerated() {
+            var text=row.trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:"。")))
+            guard !text.isEmpty,text.count<=240 else{continue}
+            let heading=WorkReview.clean(text).trimmingCharacters(in:CharacterSet(charactersIn:":"))
+            if ["待办","待办清单","待办事项","行动项","后续安排","后续行动","下一步"].contains(heading) {
+                inList=true;continue
+            }
+            if text.count<=50 && (heading.hasSuffix("会议纪要") || heading.hasPrefix("会议纪要")) {meeting=true;inList=false;continue}
+            if text.hasPrefix("#") || text.hasSuffix("：") || text.hasSuffix(":"){inList=false;continue}
+            let checkbox=text.range(of:check,options:.regularExpression) != nil
+            let listed=text.range(of:bullet,options:.regularExpression) != nil
+            guard checkbox || inList || (meeting && (listed || text.contains("负责"))) else{continue}
+            text=text.replacingOccurrences(of:checkbox ? check:bullet,with:"",options:.regularExpression)
+            guard !text.hasPrefix("["),!text.hasPrefix("|"),!text.contains("\t"),
+                  !["☑","✅","不负责","未负责","别提醒","不要","不需要","已完成","已取消","无需","不再","不用","取消跟进","已处理","已提交","~~"].contains(where:text.contains) else{continue}
+            var name="",deadline=""
+            if let (who,task)=parts(owner,text) {
+                guard !["项目名称","项目编号","项目号","负责人","截止日期","待办事项","会议时间","会议议题","参会人员","备注","时间","日期","地点","结论"].contains(who) else{continue}
+                name=who; text=task
+            }
+            guard checkbox || (listed && inList) || !name.isEmpty else{continue}
+            if let (value,task)=parts(date,text),WorkLedger.parseDate(value) != nil {
+                deadline=value;text=task
+            }
+            guard (2...180).contains(text.count),!WorkReview.isMissing(text) else{continue}
+            items.append(MeetingAction(title:text,owner:name,deadline:deadline,line:i+1))
+            if items.count==20 {break}
+        }
+        return items
+    }
+}
