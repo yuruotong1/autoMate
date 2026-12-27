@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>桐木 · 桌面试用版</title>
+    <link>https://raw.githubusercontent.com/yuruotong1/autoMate/desktop-updates/appcast.xml</link>
+    <description>macOS Apple Silicon 试用版更新</description>
+    <sparkle:bundleIdentifier>local.tongmu.mini</sparkle:bundleIdentifier>
+    <item>
+      <title>桐木 0.6.0 (28)</title>
+      <link>https://github.com/yuruotong1/autoMate/releases/tag/desktop-v0.6.0-28</link>
+      <pubDate>Sun, 27 Dec 2026 06:31:57 +0000</pubDate>
+      <sparkle:version>28</sparkle:version>
+      <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description sparkle:format="plain-text">把材料拖进桐木就能查漏，不用先建项目。打开示例，对比原稿和修改稿。会议纪要可提取待办，计划书可带入已有内容并导出 Word。
+
+Mac 请下载 mac-arm64.zip 结尾的文件，适用于 Apple 芯片和 macOS 14 及以上版本。Windows 请下载 win-x64.exe 结尾的安装包。两端都支持检查更新，确认后才安装。
+
+这是首个双平台试用版。Mac 尚未经过 Apple 公证，Windows 安装包暂无发布者证书，系统可能提示无法确认开发者。材料在本机处理，数据不会在设备间同步。
+</description>
+      <enclosure url="https://github.com/yuruotong1/autoMate/releases/download/desktop-v0.6.0-28/autoMate-0.6.0-28-mac-arm64.zip" length="63500898" type="application/octet-stream" sparkle:edSignature="NyX0Nrts1eD+taxwZQpCuRF91/yDR3Iv6foFthhj8Plj1uEaGCw5/u90jdpRN+dPs/axEme65e2VEu4b7cucAw=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: 5Y+vio2kU1to1Y4pZduJBkI5ZgWKnCBpajGQemeqrx/t7Ks8He1shSVmqfC4lGSXlTjkuVGvjnwrd3PjL8kxAA==
+length: 2115
+-->
