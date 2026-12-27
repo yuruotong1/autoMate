@@ -10,6 +10,8 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     var status:NSStatusItem!
     var key:HotKey?
     let model=Assistant()
+    var home:NSWindow?
+    lazy var center=WorkCenter(model:model)
     lazy var book=SkillBook(model:model)
     var sizing:AnyCancellable?
     var installed=false
@@ -21,7 +23,8 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let menu=NSMenu()
         let item=NSMenuItem();menu.addItem(item)
         let appmenu=NSMenu();item.submenu=appmenu
-        appmenu.addItem(withTitle:"技能库",action:#selector(edit),keyEquivalent:",").target=self
+        appmenu.addItem(withTitle:"工作台",action:#selector(openWork),keyEquivalent:"1").target=self
+        appmenu.addItem(withTitle:"场景与标准",action:#selector(edit),keyEquivalent:",").target=self
         appmenu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let editItem=NSMenuItem();menu.addItem(editItem)
         let em=NSMenu(title:"编辑");editItem.submenu=em
@@ -46,9 +49,22 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             }
             return event
         }
+        // Persist the initial scene identities once. Imported and edited IDs remain unchanged.
+        if UserDefaults.standard.object(forKey:"local-skills-v1")==nil,!model.pages.isEmpty,
+           let data=try? JSONEncoder().encode(model.pages) {
+            UserDefaults.standard.set(data,forKey:"local-skills-v1")
+        }
+        model.openWork={ [weak self] in self?.openWork() }
+        center.attention={ [weak self] hint in
+            guard let self else{return}
+            self.model.workHint=hint ?? ""
+            self.resize()
+        }
+        center.start()
         model.openWriting={ [weak self] skill in self?.writeDocument(skill) }
         model.prepareRun={ [weak self] in
             guard let self else{return}
+            self.home?.orderOut(nil)
             self.editor?.orderOut(nil)
             self.writer?.close()
             self.board.clear()
@@ -116,6 +132,28 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
         if !installed{model.notice="快捷键被占用，请点菜单栏的桐木图标"}
         show(passive:true)
+        if !UserDefaults.standard.bool(forKey:"seen-workspace-v1") {
+            openWork()
+            UserDefaults.standard.set(true,forKey:"seen-workspace-v1")
+        }
+    }
+    @objc func openWork(){
+        shrink()
+        if center.alert==nil {model.workHint=""}
+        if home==nil {
+            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:936,height:635),
+                styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+            w.title="桐木 · 工作台";w.isReleasedWhenClosed=false
+            w.contentView=NSHostingView(rootView:WorkView(center:center,
+                library:{[weak self] in self?.edit()},practice:{[weak self] in self?.demoSkill()},
+                launch:{[weak self] id in
+                    guard let self,let skill=self.model.skills.first(where:{$0.id.uuidString==id}) else{return}
+                    self.model.launch(skill)
+                }))
+            w.contentMinSize=NSSize(width:820,height:540)
+            w.center();home=w
+        }
+        NSApp.activate(ignoringOtherApps:true);home?.makeKeyAndOrderFront(nil)
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
     func resize(){
@@ -130,7 +168,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             NSEvent.removeMonitor(outsideClick);self.outsideClick=nil
         }
         status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
-        status.button?.title=""
+        status.button?.title=model.workHint.isEmpty ? "":" •"
         status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
         let top=panel.frame.maxY
         let size=model.miniSize
@@ -224,7 +262,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         writer?.close();model.stopRun();collapse()
         if editor==nil {
             let w=NSWindow(contentRect:NSRect(x:0,y:0,width:830,height:640),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-            w.title="桐木 · 技能库";w.isReleasedWhenClosed=false
+            w.title="桐木 · 场景与标准";w.isReleasedWhenClosed=false
             w.delegate=self
             w.contentView=NSHostingView(rootView:LibraryView(model:model,book:book,
                 draft:Binding(get:{self.book.draft},set:{self.book.edit($0)})))
@@ -256,19 +294,23 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             let item=menu.addItem(withTitle:name,action:action,keyEquivalent:"")
             item.target=self;item.isEnabled=enabled
         }
+        add("工作台",#selector(openWork))
+        menu.items.last?.keyEquivalent="1"
+        menu.items.last?.image=NSImage(systemSymbolName:"rectangle.grid.2x2",accessibilityDescription:nil)
+        menu.addItem(.separator())
         if controls {
             if panel.isVisible && !model.compact {add("收起到图标",#selector(shrink))}
             if model.run != nil {add("结束指导",#selector(endSkill))}
             if model.listening {add("停止语音输入",#selector(endVoice))}
             add(panel.isVisible ? "隐藏悬浮窗":"显示悬浮窗",#selector(visibility))
-            let skills=menu.addItem(withTitle:"选择技能",action:nil,keyEquivalent:"")
+            let skills=menu.addItem(withTitle:"选择场景",action:nil,keyEquivalent:"")
             skills.submenu=actions(controls:false)
             menu.addItem(.separator())
             let quit=menu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
             quit.target=NSApp
             return menu
         }
-        let heading=NSMenuItem.sectionHeader(title:"选技能，跟着提示操作")
+        let heading=NSMenuItem.sectionHeader(title:"打开场景")
         menu.addItem(heading)
         for (index,skill) in model.skills.enumerated(){
             let item=menu.addItem(withTitle:String(skill.name.prefix(36)),action:#selector(startSkill(_:)),keyEquivalent:"")
@@ -278,7 +320,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         add(PracticeForm.name,#selector(demoSkill))
         menu.items.last?.image=NSImage(systemSymbolName:"graduationcap",accessibilityDescription:nil)
         menu.addItem(.separator())
-        add("技能库…",#selector(edit))
+        add("场景与标准…",#selector(edit))
         menu.items.last?.keyEquivalent=","
         return menu
     }

@@ -12,14 +12,14 @@ struct SkillContext {
         case tooLarge
         var errorDescription:String? {"步骤或附件太多，请拆成几个技能后再问。"}
     }
-    private static func ocr(_ image:CGImage)->String {
+    static func ocr(_ image:CGImage)->String {
         let request=VNRecognizeTextRequest()
         request.recognitionLanguages=["zh-Hans","en-US"]
         request.recognitionLevel = .accurate
         try? VNImageRequestHandler(cgImage:image).perform([request])
         return (request.results ?? []).compactMap{$0.topCandidates(1).first?.string}.joined(separator:"\n")
     }
-    private static func document(_ url:URL,limit:Int)->(String,Bool)? {
+    static func document(_ url:URL,limit:Int)->(String,Bool)? {
         switch url.pathExtension.lowercased(){
         case "pdf":
             guard let pdf=PDFDocument(url:url),!pdf.isLocked else{return nil}
