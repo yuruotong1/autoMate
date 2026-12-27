@@ -3,13 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version, e.g. 0.4.5 (leave empty to use mac/Info.plist)'
+        description: 'Version, e.g. 0.6.0 (leave empty to use mac/Info.plist)'
         type: string
         required: false
       notes:
         description: 'What changed in this preview'
         type: string
-        required: true
+        required: false
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Validate release configuration
         run: |
           test -n "$AUTOMATE_UPDATE_PUBLIC_KEY" || { echo 'Run bash mac/setup-updates.sh once before publishing.' >&2; exit 1; }
-          echo "AUTOMATE_BUILD=$((GITHUB_RUN_NUMBER + 17))" >> "$GITHUB_ENV"
+          echo "AUTOMATE_BUILD=$((GITHUB_RUN_NUMBER + 27))" >> "$GITHUB_ENV"
       - name: Test and build
         run: |
           npm ci --prefix assist --ignore-scripts --no-audit --no-fund
@@ -58,6 +58,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key"
           unset SPARKLE_PRIVATE_KEY
+          if [[ -z "$RELEASE_NOTES" ]]; then RELEASE_NOTES=$(git log -1 --format=%s); fi
           printf '%s\n' "$RELEASE_NOTES" > "$PACKAGE/release-notes.txt"
           bash mac/sign-release.sh "$PACKAGE" "$key" "$GITHUB_REPOSITORY"
           bash tests/updates.sh "$PACKAGE" "$key"

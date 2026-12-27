@@ -54,7 +54,7 @@ struct Mini:View {
             Image(systemName:model.observing ? "eye.fill":"ellipsis")
                 .frame(width:24,height:28).contentShape(Rectangle())
         }.foregroundStyle(model.observing ? green:Color.black).font(.system(size:14,weight:.bold))
-         .accessibilityLabel("技能菜单").help("选择技能，跟着提示操作")
+         .accessibilityLabel("场景菜单").help("选择场景，跟着提示操作")
     }
     private var voiceButton:some View {
         Button{
@@ -68,21 +68,27 @@ struct Mini:View {
         }.accessibilityLabel(model.listening ? "结束语音对话":(hasText ? "发送":"连续语音对话"))
     }
     private var iconState:(badge:String?,label:String) {
+        if model.following {return ("eye.fill","正在跟随文档，点击查看核对结果")}
         if model.listening {return ("mic.fill","语音输入中")}
         if model.observing {return ("eye.fill","正在看屏，点击查看指导")}
         if model.run != nil {return ("list.bullet","查看当前指导")}
+        if !model.workHint.isEmpty {return ("bell.fill","有工作提醒，打开工作台查看")}
         if model.working {return ("ellipsis","正在回答")}
         if model.item != nil || !model.answer.isEmpty || !model.notice.isEmpty {return ("exclamationmark","查看回复")}
         return (nil,"打开桐木")
     }
     private var idle:some View {
         let state=iconState
-        return Button{model.expand?()}label:{Launcher(badge:state.badge)}
+        return Button{if model.following || !model.workHint.isEmpty {model.openWork?()}else{model.expand?()}}label:{Launcher(badge:state.badge)}
             .accessibilityLabel(state.label)
             .help(state.label+" · 右键可隐藏或退出桐木")
     }
     private var entry:some View {
         HStack(spacing:8){
+            Button{model.openWork?()}label:{
+                Image(systemName:model.workHint.isEmpty ? "rectangle.grid.2x2":"bell.fill")
+                    .font(.system(size:14,weight:.semibold)).foregroundStyle(green).frame(width:20,height:26)
+            }.help(model.workHint.isEmpty ? "工作台  ⌘1":model.workHint).accessibilityLabel("打开工作台")
             if model.listening {
                 if model.recording {
                     HStack(alignment:.center,spacing:2){
@@ -93,7 +99,7 @@ struct Mini:View {
                     }.accessibilityLabel("麦克风音量 \(model.inputLevel) / 5")
                 }
             }
-            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : "输入任务或选技能"
+            let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : (LocalChecker.hasModel ? "说话或输入":"明天提醒我交材料")
             TextField("",text:Binding(get:{model.input},set:{model.editText($0)}),
                       prompt:Text(hint).foregroundColor(model.listening ? green:.black.opacity(0.5)))
                 .accessibilityLabel("输入任务").font(.system(size:14,weight:.medium))
@@ -209,14 +215,14 @@ struct LibraryView:View {
     private var sidebar:some View {
         VStack(alignment:.leading,spacing:14){
             HStack {
-                Text("技能库").font(.system(size:15,weight:.semibold))
+                Text("场景与标准").font(.system(size:15,weight:.semibold))
                 Spacer()
                 Button{book.pickPackage()}label:{
                     Image(systemName:"square.and.arrow.down").frame(width:22,height:24)
-                }.buttonStyle(.plain).help("导入本地技能 JSON").accessibilityLabel("导入技能")
+                }.buttonStyle(.plain).help("导入本地场景 JSON").accessibilityLabel("导入场景")
                 Button{if book.flush(){choose(.fresh(model.pages))}}label:{
                     Image(systemName:"plus").frame(width:24,height:24)
-                }.buttonStyle(.plain).help("新建技能").accessibilityLabel("新建技能")
+                }.buttonStyle(.plain).help("新建场景").accessibilityLabel("新建场景")
             }.padding(.horizontal,7)
             ScrollView {
                 VStack(spacing:4){
@@ -226,7 +232,7 @@ struct LibraryView:View {
             }
             VStack(alignment:.leading,spacing:9){
                 Label("第一次使用",systemImage:"graduationcap").font(.system(size:13,weight:.semibold))
-                Text("先打开要操作的页面，再选技能。桐木会逐步提示，你来操作。")
+                Text("先打开要操作的页面，再选场景。桐木会逐步提示，你来操作。")
                     .font(.system(size:12)).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 Button("跟着红圈练习 →"){
                     if book.flush(){ai.clear();model.launch(PracticeForm.skill,practice:PracticeForm())}
@@ -240,7 +246,7 @@ struct LibraryView:View {
         return Button{choose(s)}label:{
             HStack(spacing:9){
                 Image(systemName:s.isWriting ? "square.and.pencil":"square.stack").foregroundStyle(selected ? green:Color.secondary)
-                Text(selected ? (draft.name.isEmpty ? "未命名技能":draft.name):(s.name.isEmpty ? "未命名技能":s.name))
+                Text(selected ? (draft.name.isEmpty ? "未命名场景":draft.name):(s.name.isEmpty ? "未命名场景":s.name))
                     .lineLimit(1).fontWeight(selected ? .medium:.regular)
                 Spacer(minLength:0)
             }.padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
@@ -249,8 +255,8 @@ struct LibraryView:View {
     }
     private var header:some View {
         HStack(spacing:12){
-            TextField("技能名称",text:$draft.name).textFieldStyle(.plain)
-                .font(.system(size:19,weight:.semibold)).accessibilityLabel("技能名称")
+            TextField("场景名称",text:$draft.name).textFieldStyle(.plain)
+                .font(.system(size:19,weight:.semibold)).accessibilityLabel("场景名称")
             Text(book.message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(book.message)
             HStack(spacing:8){
                 Button{book.undo()}label:{Image(systemName:"arrow.uturn.backward")}
@@ -258,9 +264,11 @@ struct LibraryView:View {
                 Button{book.redo()}label:{Image(systemName:"arrow.uturn.forward")}
                     .disabled(!book.canRedo).help("重做 ⇧⌘Z").accessibilityLabel("重做")
             }.buttonStyle(.plain)
-            Button{if book.flush(){ai.visible.toggle();if !ai.visible {ai.clear()}}}label:{
-                Label("问 AI",systemImage:"sparkles")
-            }.disabled(!ready)
+            if LocalChecker.hasModel {
+                Button{if book.flush(){ai.visible.toggle();if !ai.visible {ai.clear()}}}label:{
+                    Label("问 AI",systemImage:"sparkles")
+                }.disabled(!ready)
+            }
             Button(book.draft.prepared().isWriting ? "开始写作":"开始指导"){if book.flush(){ai.clear();model.launch(book.draft.prepared())}}
                 .buttonStyle(.borderedProminent).tint(green).disabled(!ready)
         }.padding(.horizontal,24).frame(height:62)
@@ -280,6 +288,11 @@ struct LibraryView:View {
                     Text("每步写一个动作，比如点击「新增」。用「」标出名称，桐木会在屏幕上找它。")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,24).padding(.top,12)
                 }
+                HStack {
+                    Text("识别关键词").font(.caption).foregroundStyle(.secondary)
+                    TextField("用逗号分隔，例如 测试记录，测试用例",text:$draft.keys)
+                        .textFieldStyle(.plain).accessibilityLabel("识别关键词")
+                }.padding(.horizontal,24).frame(height:35)
                 if ai.visible {SkillQuestionView(ai:ai,draft:draft)}
                 ScrollViewReader{proxy in
                     ScrollView{
@@ -455,6 +468,10 @@ struct StepEditor:View {
                             guard urls.contains(where:\.isFileURL) else{return false}
                             insert(urls,at:i);return true
                         }
+                }
+                if expanded && step.writing==nil {
+                    TextField("核对字段，用逗号分隔",text:$step.fields)
+                        .textFieldStyle(.roundedBorder).accessibilityLabel(number+"核对字段")
                 }
             }.padding(.leading,26).padding(.trailing,6)
         }.padding(.horizontal,10).padding(.top,9).padding(.bottom,14)

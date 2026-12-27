@@ -54,6 +54,7 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
     private var waiting = false
     private var single = true
     private var wantsDisplay = false
+    private var followingDocument = false
     private var displayDeadline:DispatchWorkItem?
     private func boundDisplayRead(_ key:Int){
         displayDeadline?.cancel()
@@ -102,6 +103,13 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
     var frame: ((Int,Data)->Void)?
     func acknowledge(_ id:Int) {sampler?.acknowledge(id)}
     var status: ((Bool,String)->Void)?
+    // Only bind an already verified, frontmost document. Never open a picker
+    // or broaden an unavailable window to the entire display.
+    func followWindow(_ window:SCWindow) {
+        guard stream==nil,!waiting,hasDisplayAccess() else{stop("无法读取文档窗口");return}
+        followingDocument=true;single=false;wantsDisplay=false;waiting=true;session+=1
+        begin(SCContentFilter(desktopIndependentWindow:window),selected:window)
+    }
     @available(macOS 14.4,*)
     func probe(_ window:NSWindow){
         guard stream==nil,!waiting else{cancelled?();return}
@@ -187,7 +195,7 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
     private func releaseSession(){
         session+=1; timeout?.cancel();timeout=nil
         let old = stream
-        stream=nil;activeSource=nil;earlyFrame=nil;target=nil
+        stream=nil;activeSource=nil;earlyFrame=nil;target=nil;followingDocument=false
         old?.stopCapture { _ in }
         finishSelection()
         sampler?.stop();sampler=nil;revision=0
@@ -247,6 +255,7 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
         source.changed={ [weak self,weak source] id in
             DispatchQueue.main.async {guard let self,let source,self.sampler === source else{return}
                 self.revision=id
+                if self.followingDocument {self.displayChanging?()}
             }
         }
         source.output={ [weak self,weak source] id,data in
@@ -264,7 +273,7 @@ final class WindowReader: NSObject, SCContentSharingPickerObserver, SCStreamDele
                 }
                 if error != nil {self.stop(self.wantsDisplay ? "无法读取当前屏幕":"无法读取所选窗口");return}
                 self.waiting=false;self.activeSource=(filter,c)
-                if self.wantsDisplay {
+                if self.wantsDisplay || self.followingDocument {
                     self.displayDeadline?.cancel();self.displayDeadline=nil
                     self.ensureFirstFrame(key)
                 }else{

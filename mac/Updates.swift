@@ -1,3 +1,4 @@
+#if canImport(Sparkle)
 import AppKit
 import Sparkle
 
@@ -104,3 +105,16 @@ import Sparkle
         updater.automaticallyChecksForUpdates.toggle()
     }
 }
+
+#else
+import AppKit
+// Standalone builds and test targets don't require an updater framework.
+@MainActor final class AppUpdates {
+    var reminderChanged:(()->Void)?
+    let hasReminder=false
+    func showPendingUpdate()->Bool {false}
+    func addItems(to menu:NSMenu){}
+    func start(){}
+    func testReleaseConfiguration(){preconditionFailure("Sparkle missing from update build")}
+}
+#endif

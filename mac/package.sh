@@ -10,15 +10,25 @@ else
  out=$(mktemp -d "$PWD/assist/.build/release.XXXXXX")
 fi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/tongmu-check.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
 app="$out/桐木.app"
+copy="$stage/桐木.app"
+cleanup() {
+    local registry=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    local candidate
+    for candidate in "$app" "$copy"; do
+        if [[ -x "$registry" && -d "$candidate" ]]; then
+            "$registry" -u "$candidate" >/dev/null 2>&1 || true
+        fi
+    done
+    rm -rf "$stage"
+}
+trap cleanup EXIT
 bash mac/build.sh "$app"
 python3 mac/update_feed.py metadata "$app/Contents/Info.plist" > "$out/release.json"
 archive=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).archive' "$out/release.json")
 zip="$out/$archive"
 /usr/bin/ditto -c -k --keepParent --norsrc --noextattr --noacl "$app" "$zip"
 /usr/bin/ditto -x -k "$zip" "$stage"
-copy="$stage/桐木.app"
 codesign --verify --deep --strict "$copy"
 "$copy/Contents/MacOS/Tongmu" --test-guidance
 "$copy/Contents/MacOS/Tongmu" --test-writing "$PWD/tests/writing-sample.json"
@@ -44,4 +54,4 @@ console.log('PASS unpacked workflows, no external Node or Python')
 JS
 )
 bash tests/watch.sh "$copy"
-du -sh "$app" "$zip"
+du -sh "$zip"

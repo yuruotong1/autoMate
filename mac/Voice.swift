@@ -292,12 +292,12 @@ final class Voice {
                 listen();return
             }
             stop()
-            submit?("三加五等于几")
+            if LocalChecker.hasModel {submit?("三加五等于几")}
             ended?("麦克风已识别测试算式")
         }else if sample != nil {
             if text.isEmpty {finish("语音自检未识别到文字");return}
             stop()
-            submit?(text)
+            if LocalChecker.hasModel {submit?(text)}
             ended?("自检识别到「"+text+"」")
         }else{
             listen()
