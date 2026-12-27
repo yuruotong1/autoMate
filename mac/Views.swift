@@ -3,9 +3,10 @@ import AppKit
 private let green=Color(red:0.05,green:0.46,blue:0.35)
 
 extension Assistant {
+    static let iconSize=NSSize(width:26,height:26)
     var miniSize:NSSize {
+        if compact {return Self.iconSize}
         if run != nil {return RunPanel.size}
-        if compact {return listening ? NSSize(width:92,height:70):NSSize(width:38,height:38)}
         let detailHeight:CGFloat = item == nil ? 0:35
         return NSSize(width:240,height:36 + detailHeight + (notice.isEmpty ? 0:28))
     }
@@ -27,20 +28,19 @@ enum Brand {
     }()
 }
 private struct Launcher:View {
-    var active:Bool
-    var suggestion:Bool
+    let badge:String?
     var body:some View {
         Image(nsImage:Brand.logo).resizable().interpolation(.high).scaledToFit()
-            .frame(width:25,height:25)
-            .frame(width:38,height:38)
-            .background(.white,in:RoundedRectangle(cornerRadius:11,style:.continuous))
+            .frame(width:18,height:18)
+            .frame(width:Assistant.iconSize.width,height:Assistant.iconSize.height)
+            .background(.white,in:RoundedRectangle(cornerRadius:8,style:.continuous))
             .overlay(alignment:.bottomTrailing){
-                if active {
-                    Image(systemName:suggestion ? "exclamationmark" : "eye.fill").font(.system(size:9,weight:.bold))
-                        .foregroundStyle(.white).frame(width:13,height:13).background(green,in:Circle())
+                if let badge {
+                    Image(systemName:badge).font(.system(size:8,weight:.bold))
+                        .foregroundStyle(.white).frame(width:12,height:12).background(green,in:Circle())
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius:11,style:.continuous))
+            .contentShape(Rectangle())
     }
 }
 struct Mini:View {
@@ -64,22 +64,22 @@ struct Mini:View {
                 Circle().fill(model.listening ? green:Color.black)
                 if model.listening {RoundedRectangle(cornerRadius:2).fill(.white).frame(width:9,height:9)}
                 else{Image(systemName:hasText ? "arrow.up":"mic.fill").font(.system(size:13,weight:.semibold)).foregroundStyle(.white)}
-            }.frame(width:model.compact ? 18:24,height:model.compact ? 18:24).contentShape(Circle())
+            }.frame(width:24,height:24).contentShape(Circle())
         }.accessibilityLabel(model.listening ? "结束语音对话":(hasText ? "发送":"连续语音对话"))
     }
+    private var iconState:(badge:String?,label:String) {
+        if model.listening {return ("mic.fill","语音输入中")}
+        if model.observing {return ("eye.fill","正在看屏，点击查看指导")}
+        if model.run != nil {return ("list.bullet","查看当前指导")}
+        if model.working {return ("ellipsis","正在回答")}
+        if model.item != nil || !model.answer.isEmpty || !model.notice.isEmpty {return ("exclamationmark","查看回复")}
+        return (nil,"打开桐木")
+    }
     private var idle:some View {
-        VStack(spacing:4){
-            Button{model.expand?()}label:{Launcher(active:model.observing,suggestion:model.item != nil)}
-                .accessibilityLabel(model.observing ? (model.item == nil ? "跟随中，右键可停止":"有检查提示，点击查看"):"打开桐木")
-                .help(model.observing ? (model.item == nil ? "正在跟随所选窗口，右键可停止":"有检查提示，点击查看"):"打开桐木")
-            if model.listening {
-                HStack(spacing:6){
-                    Text(model.recording ? "在听":"准备中").font(.system(size:12,weight:.medium))
-                    voiceButton
-                }.padding(.leading,10).padding(.trailing,5).frame(height:28)
-                .background(.white.opacity(0.95),in:Capsule())
-            }
-        }
+        let state=iconState
+        return Button{model.expand?()}label:{Launcher(badge:state.badge)}
+            .accessibilityLabel(state.label)
+            .help(state.label+" · 右键可隐藏或退出桐木")
     }
     private var entry:some View {
         HStack(spacing:8){
@@ -144,9 +144,10 @@ struct Mini:View {
     }
     var body:some View {
         Group{
-            if let run=model.run {
+            if model.compact {idle}
+            else if let run=model.run {
                 RunPanel(run:run,stop:{model.stopRun()},paste:{model.pastePicture()})
-            }else if model.compact {idle}else{expanded}
+            }else{expanded}
         }
             .frame(width:model.miniSize.width,height:model.miniSize.height)
             .buttonStyle(.plain).tint(mint).environment(\.colorScheme,.light)

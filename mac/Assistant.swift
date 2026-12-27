@@ -66,9 +66,10 @@ final class Assistant:ObservableObject {
         let task=skill.prepared()
         guard !task.steps.isEmpty else{return}
         stopRun();stopVoice();reset();clearChat()
-        input="";compact=false
+        input=""
         prepareRun?()
         if task.isWriting,!external,let openWriting {openWriting(task);return}
+        compact=false
         let active=SkillRun(skill:task,reader:reader,practice:practice)
         run=active
         active.marked=revealTarget
@@ -84,7 +85,7 @@ final class Assistant:ObservableObject {
     }
     func stopRun(){
         guard let old=run else{return}
-        run=nil;old.stop();observing=false;update?()
+        run=nil;old.stop();observing=false;compact=true;update?()
     }
     var skills:[Skill] {
         var names=Set<String>()
@@ -178,12 +179,12 @@ final class Assistant:ObservableObject {
             let q=self.screenQuestion
             self.screenQuestion=nil
             let probeCode=self.probe.code
-            self.reset();self.expand?()
+            self.reset()
             self.analyze(data,target:self.reader.target,ask:q,expected:probeCode)
         }
         reader.status={ [weak self] _,msg in
             self?.screenQuestion=nil
-            if !msg.isEmpty {self?.notice=msg;self?.expand?()}
+            if !msg.isEmpty {self?.notice=msg}
         }
     }
     func shutdown(){stopRun();invalidate();stopVoice()}
@@ -241,7 +242,7 @@ final class Assistant:ObservableObject {
     func askWindow(_ question:String){
         probe.close();reset();showReply?("",nil)
         screenQuestion=question
-        notice="正在查看当前屏幕…";expand?()
+        notice="正在查看当前屏幕…"
         reader.readDisplay()
     }
     private func route(_ question:String){

@@ -15,6 +15,8 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     var installed=false
     private var lastWatch=false
     private var shortcutTime:TimeInterval = -1
+    private var showingMenu=false
+    private var outsideClick:Any?
     func applicationDidFinishLaunching(_ event:Notification){
         let menu=NSMenu()
         let item=NSMenuItem();menu.addItem(item)
@@ -31,6 +33,19 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         status.button?.target=self;status.button?.action=#selector(menuClick)
         status.button?.sendAction(on:[.leftMouseUp,.rightMouseUp])
         panel=FloatPanel.make(model:model,showMenu:{[weak self] in self?.panelMenu()})
+        panel.delegate=self
+        panel.contextMenuAction={ [weak self] in self?.panelMenu(controls:true) }
+        board.replyResigned={ [weak self] in self?.checkFocus() }
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(frontAppChanged(_:)),
+            name:NSWorkspace.didActivateApplicationNotification,object:nil)
+        // A passive guide never takes focus from the document. A click in
+        // another window (including the practice form) can be its only blur.
+        NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){ [weak self] event in
+            if let self,self.model.run != nil,event.window !== self.panel,!self.showingMenu {
+                self.shrink()
+            }
+            return event
+        }
         model.openWriting={ [weak self] skill in self?.writeDocument(skill) }
         model.prepareRun={ [weak self] in
             guard let self else{return}
@@ -56,7 +71,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         board.marker=model.marker
         board.closedByUser={ [weak self] in self?.model.answer="" }
         model.showReply={ [weak self] text,anchor in
-            guard let self,!self.model.compact || anchor != nil else{return}
+            guard let self,!self.model.compact else{return}
             self.board.show(text,near:anchor,launcher:self.panel.frame)
         }
         model.annotate={ [weak self] _ in self?.board.start() }
@@ -105,6 +120,15 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
     func resize(){
         let observing=model.observing;lastWatch=observing
+        let passiveGuide=model.run != nil && !model.compact
+        if passiveGuide && outsideClick==nil {
+            outsideClick=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){ [weak self] _ in
+                guard let self,self.model.run != nil,!self.showingMenu else{return}
+                self.shrink()
+            }
+        }else if !passiveGuide,let outsideClick {
+            NSEvent.removeMonitor(outsideClick);self.outsideClick=nil
+        }
         status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
         status.button?.title=""
         status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
@@ -120,17 +144,40 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         if passive {panel.orderFrontRegardless()}else{panel.makeKeyAndOrderFront(nil)}
     }
     func expand(){
-        if model.run != nil {show(passive:true);return}
         let reopen=model.compact
         model.compact=false
-        if reopen && !model.answer.isEmpty {model.showReply?(model.answer,nil)}
+        if model.run != nil {show(passive:true);return}
         show()
+        if reopen && !model.answer.isEmpty {model.showReply?(model.answer,nil)}
         DispatchQueue.main.async { [weak self] in
             guard let self,self.model.run==nil,!self.model.compact,self.panel.isVisible else{return}
             if !self.panel.isKeyWindow {self.panel.makeKeyAndOrderFront(nil)}
             guard !(self.panel.firstResponder is NSTextView) else{return}
             self.panel.selectNextKeyView(nil)
         }
+    }
+    // Focus changes affect presentation only. Keep the draft, microphone
+    // session and current lesson intact until the user explicitly stops them.
+    @objc func shrink(){
+        guard !model.compact,panel.isVisible else{return}
+        model.compact=true
+        if !board.drawing {board.dismiss()}
+        if panel.isKeyWindow {panel.resignKey()}
+        resize()
+    }
+    private func checkFocus(){
+        guard !showingMenu,!model.compact else{return}
+        let run=model.run
+        DispatchQueue.main.async{ [weak self] in
+            guard let self,!self.showingMenu,self.model.run === run,!self.panel.isKeyWindow,
+                  !self.board.isReplyWindow(NSApp.keyWindow) else{return}
+            self.shrink()
+        }
+    }
+    @objc private func frontAppChanged(_ note:Notification){
+        guard let app=note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else{return}
+        checkFocus()
     }
     func collapse(){
         model.stopRun();board.clear();model.cancelWindowChoice();model.stopVoice();model.compact=true
@@ -186,7 +233,11 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         NSApp.activate(ignoringOtherApps:true);editor?.makeKeyAndOrderFront(nil)
     }
     func windowShouldClose(_ sender:NSWindow)->Bool {sender !== editor || book.flush()}
-    func windowDidResignKey(_ notification:Notification){if notification.object as? NSWindow === editor {book.flush()}}
+    func windowDidResignKey(_ notification:Notification){
+        guard let window=notification.object as? NSWindow else{return}
+        if window === editor {book.flush()}
+        if window === panel {checkFocus()}
+    }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         if editor != nil && !book.flush(){edit();return .terminateCancel}
         return .terminateNow
@@ -197,14 +248,26 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         guard model.skills.indices.contains(item.tag) else{return}
         model.launch(model.skills[item.tag])
     }
-    func actions(tray:Bool)->NSMenu{
+    @objc func endVoice(){model.stopVoice()}
+    func actions(controls:Bool)->NSMenu{
         let menu=NSMenu()
         menu.autoenablesItems=false
         func add(_ name:String,_ action:Selector,_ enabled:Bool=true){
             let item=menu.addItem(withTitle:name,action:action,keyEquivalent:"")
             item.target=self;item.isEnabled=enabled
         }
-        if model.run != nil {add("停止当前技能",#selector(endSkill));menu.addItem(.separator())}
+        if controls {
+            if panel.isVisible && !model.compact {add("收起到图标",#selector(shrink))}
+            if model.run != nil {add("结束指导",#selector(endSkill))}
+            if model.listening {add("停止语音输入",#selector(endVoice))}
+            add(panel.isVisible ? "隐藏悬浮窗":"显示悬浮窗",#selector(visibility))
+            let skills=menu.addItem(withTitle:"选择技能",action:nil,keyEquivalent:"")
+            skills.submenu=actions(controls:false)
+            menu.addItem(.separator())
+            let quit=menu.addItem(withTitle:"退出桐木",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+            quit.target=NSApp
+            return menu
+        }
         let heading=NSMenuItem.sectionHeader(title:"选技能，跟着提示操作")
         menu.addItem(heading)
         for (index,skill) in model.skills.enumerated(){
@@ -217,16 +280,12 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         menu.addItem(.separator())
         add("技能库…",#selector(edit))
         menu.items.last?.keyEquivalent=","
-        if tray {
-            menu.addItem(.separator())
-            add(panel.isVisible ? "隐藏助手":"显示助手",#selector(visibility))
-            add("退出桐木",#selector(NSApplication.terminate(_:)))
-            menu.items.last?.target=NSApp
-        }
         return menu
     }
-    func panelMenu(){
-        let menu=actions(tray:false)
+    func panelMenu(controls:Bool=false){
+        showingMenu=true
+        defer{showingMenu=false}
+        let menu=actions(controls:controls)
         let limit=panel.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
         let frame=panel.frame
         let x=max(limit.minX+6,min(frame.maxX-menu.size.width,limit.maxX-menu.size.width-6))
@@ -236,12 +295,17 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         menu.popUp(positioning:nil,at:NSPoint(x:x,y:y),in:nil)
     }
     @objc func menuClick(){
-        guard NSApp.currentEvent?.type == .rightMouseUp else {toggle();return}
+        guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control)==true else {toggle();return}
         if let button=status.button{
-            actions(tray:true).popUp(positioning:nil,at:NSPoint(x:0,y:button.bounds.minY),in:button)
+            showingMenu=true
+            defer{showingMenu=false}
+            actions(controls:true).popUp(positioning:nil,at:NSPoint(x:0,y:button.bounds.minY),in:button)
         }
     }
-    func applicationWillTerminate(_ note:Notification){key=nil;model.shutdown();StepClipboard.shared.clean()}
+    func applicationWillTerminate(_ note:Notification){
+        if let outsideClick {NSEvent.removeMonitor(outsideClick)}
+        key=nil;model.shutdown();StepClipboard.shared.clean()
+    }
 }
 // Exercise real packaged chat from synthetic partials without starting audio.
 if CommandLine.arguments.contains("--test-voice"){
@@ -483,9 +547,9 @@ if CommandLine.arguments.contains("--test-bridge"){
     precondition(Skill.samples().flatMap(\.steps).allSatisfy{$0.focusLabel==nil})
     print("PASS guidance labels, denied access, manual navigation, stop")
     let model=Assistant()
-    precondition(model.miniSize==NSSize(width:38,height:38))
+    precondition(model.miniSize==NSSize(width:26,height:26))
     model.listening=true
-    precondition(model.miniSize.height==70 && !model.recording)
+    precondition(model.miniSize==Assistant.iconSize && model.listening && !model.recording)
     model.editText("")
     precondition(model.listening)
     model.listening=false;model.compact=false
@@ -617,7 +681,14 @@ if CommandLine.arguments.contains("--test-bridge"){
     model.launch(skills[0],reader:WindowReader(hasDisplayAccess:{false}))
     model.run?.next()
     precondition(model.run?.index==1 && model.miniSize==RunPanel.size)
+    let lesson=model.run
+    model.compact=true
+    precondition(model.miniSize==Assistant.iconSize && model.run === lesson)
+    model.compact=false
+    precondition(model.miniSize==RunPanel.size && model.run?.index==1)
     model.stopRun()
+    precondition(model.compact && model.run==nil)
+    model.compact=false
     model.editText("新输入")
     precondition(model.item==nil && model.miniSize==original)
     print("PASS compact, voice layout, fixed width, draft, steps, reset")
