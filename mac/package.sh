@@ -23,13 +23,20 @@ cleanup() {
     rm -rf "$stage"
 }
 trap cleanup EXIT
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    export NODE_NOTICE="$(dirname "$(command -v node)")/../LICENSE"
+    export DEPENDENCY_NOTICE="$stage/Dependencies.txt"
+    node mac/notices.mjs > "$DEPENDENCY_NOTICE"
+fi
 bash mac/build.sh "$app"
+bash mac/distribution/sign-app.sh "$app" -
 python3 mac/update_feed.py metadata "$app/Contents/Info.plist" > "$out/release.json"
 archive=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).archive' "$out/release.json")
 zip="$out/$archive"
 /usr/bin/ditto -c -k --keepParent --norsrc --noextattr --noacl "$app" "$zip"
 /usr/bin/ditto -x -k "$zip" "$stage"
-codesign --verify --deep --strict "$copy"
+bash mac/distribution/verify.sh beta "$copy"
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then node mac/check-bundle.mjs "$copy"; fi
 "$copy/Contents/MacOS/Tongmu" --test-guidance
 "$copy/Contents/MacOS/Tongmu" --test-writing "$PWD/tests/writing-sample.json"
 (

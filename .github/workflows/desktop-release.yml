@@ -20,6 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  DESKTOP_SIGNING: ${{ vars.DESKTOP_SIGNING }}
   AUTOMATE_VERSION: ${{ inputs.version }}
   AUTOMATE_UPDATE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
 
@@ -34,9 +35,13 @@ jobs:
       - name: Set shared build number
         shell: pwsh
         run: |
+          if ($env:DESKTOP_SIGNING -and ($env:DESKTOP_SIGNING -cne 'required' -or $env:GITHUB_REF -ne 'refs/heads/master')) { throw 'Signed builds must use master and DESKTOP_SIGNING=required' }
           if (!$env:AUTOMATE_UPDATE_PUBLIC_KEY) { throw 'Missing update key' }
           "AUTOMATE_BUILD=$([int]$env:GITHUB_RUN_NUMBER + 27)" >> $env:GITHUB_ENV
       - uses: ./.github/actions/windows
+        with:
+          certificate: ${{ vars.DESKTOP_SIGNING == 'required' && secrets.WINDOWS_CERT_PFX || '' }}
+          password: ${{ vars.DESKTOP_SIGNING == 'required' && secrets.WINDOWS_CERT_PASSWORD || '' }}
       - uses: actions/upload-artifact@v4
         id: upload
         with:
@@ -51,7 +56,7 @@ jobs:
       contents: write
       actions: write
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 55
     env:
       AUTOMATE_UPDATE_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/desktop-updates/appcast.xml
       PACKAGE: ${{ github.workspace }}/assist/.build/preview
@@ -74,6 +79,15 @@ jobs:
           node --test tests/steps.mjs
           python3 -m unittest discover -s tests -p 'test_updates.py' -v
           bash mac/package.sh "$PACKAGE"
+      - name: Sign and notarize Mac app
+        if: env.DESKTOP_SIGNING == 'required'
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+        run: bash mac/distribution/notarize-cloud.sh "$PACKAGE"
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer

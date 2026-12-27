@@ -1,6 +1,6 @@
 {
   "name": "tongmu-desktop",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "桐木 · 核对材料，跟进待办",
   "main": "main.cjs",
@@ -13,14 +13,15 @@
     "dist": "node prepare.mjs && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "fflate": "0.8.4",
     "pdfjs-dist": "6.5.438",
-    "tesseract.js": "6.0.1",
-    "@tesseract.js-data/chi_sim": "1.0.0",
-    "@tesseract.js-data/eng": "1.0.0",
-    "@napi-rs/canvas": "1.2.1"
+    "playwright-core": "1.66.1",
+    "tesseract.js": "6.0.1"
   },
   "build": {
     "appId": "com.automate.tongmu",

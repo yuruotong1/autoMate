@@ -35,11 +35,12 @@ jobs:
           npm test --prefix assist
           node --test tests/steps.mjs
           python3 -m unittest discover -s tests -p 'test_updates.py' -v
-          for script in mac/*.sh tests/*.sh; do bash -n "$script"; done
+          for script in mac/*.sh mac/distribution/*.sh tests/*.sh; do bash -n "$script"; done
       - name: Check workspace, file rechecks and recovery
         run: |
           bash tests/workspace.sh
           bash tests/center.sh
+          bash tests/upgrade.sh
       - name: Create disposable test key
         run: |
           echo "AUTOMATE_UPDATE_PUBLIC_KEY=$(node mac/update-key.mjs generate "$RUNNER_TEMP/update-test.key")" >> "$GITHUB_ENV"

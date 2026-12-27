@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const config=JSON.parse(readFileSync('package.json'))
 const version=process.env.AUTOMATE_VERSION || config.version
-const build=Number(process.env.AUTOMATE_BUILD || 28)
+const build=Number(process.env.AUTOMATE_BUILD || 29)
 const key=process.env.AUTOMATE_UPDATE_PUBLIC_KEY || ''
 const repo=process.env.GITHUB_REPOSITORY || 'yuruotong1/autoMate'
 if(!/^\d+\.\d+\.\d+$/.test(version) || !Number.isSafeInteger(build) || build<1 ||

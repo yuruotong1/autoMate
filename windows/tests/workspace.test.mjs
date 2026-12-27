@@ -71,3 +71,24 @@ test('Update binds release, repo, digest and notes and cleans failed downloads',
   })
   assert.deepEqual(readFileSync(file),bytes)
 })
+
+test('Word sections retain evidence lines, decimals and four-cell project rows',()=>{
+  const r=review({text:['方法开发计划书','项目编号\tTM-12\t项目名称\t标签试验','一、方法名称','标签边缘清晰度测量',
+    '二、需求与缺口','0.2 mm 以内','三、适用范围','样品与打印机','八、验证设计','待补充','九、证据与交付','附原始图像'].join('\n')})
+  assert.equal(r.project,'TM-12 · 标签试验')
+  assert.equal(r.values.方法名称,'标签边缘清晰度测量')
+  assert.equal(r.values.需求与缺口,'0.2 mm 以内')
+  assert.equal(r.issues.find(i=>i.field==='验证设计').line,10)
+  assert.equal(r.values.证据与交付,'附原始图像')
+})
+test('Ordinary notes suggest only unfinished tasks and preserve clock time',()=>{
+  const text='会议纪要\n行动项\n- 小林负责整理日志，2028年3月8日前完成。\n- [ ] 小周：明天核对样品\n- [x] 会议室已预订'
+  const r=review({text,now:new Date(2027,2,7),partial:true})
+  assert.deepEqual(r.tasks,[{title:'整理日志',owner:'小林',due:'2028-03-08'},{title:'核对样品',owner:'小周',due:'2027-03-08'}])
+  const table='待办事项\t负责人\t截止日期\n整理日志\t小林\t2027-01-12 15:00'
+  assert.equal(review({text:table}).tasks[0].time,'15:00')
+  assert.equal(review({text:table.replace('15:00','25:00')}).tasks[0].due,'')
+  assert.equal(review({text:table.replace('小林\t','')}).tasks.length,0)
+  const repeated='待办事项：甲\n截止日期：明天\n待办事项：乙\n负责人：小林\n截止日期：后天'
+  assert.deepEqual(review({text:repeated}).tasks.map(t=>t.owner),['','小林'])
+})

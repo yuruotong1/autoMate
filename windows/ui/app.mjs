@@ -83,7 +83,7 @@ function reportView(doc){
       </div>`}
     ${r.tasks.length?`<div class="row spaced"><h3 class="grow">提取到 ${r.tasks.length} 条待办</h3>
       <button id="keep" ${doc.error?'disabled':''}>加入待办</button></div>
-      ${r.tasks.map(t=>`<p>${esc([t.title,t.owner,t.due].filter(Boolean).join(' · '))}</p>`).join('')}`:''}
+      ${r.tasks.map(t=>`<p>${esc([t.title,t.owner,t.due,t.time].filter(Boolean).join(' · '))}</p>`).join('')}`:''}
     ${r.scene?.id==='plan'&&!doc.error?'<div class="spaced"><button class="primary" id="draft">带入草稿</button></div>':''}
     <details class="spaced"><summary>查看提取的原文</summary><pre>${esc(doc.text)}</pre></details>`
 }
@@ -92,7 +92,7 @@ function tasksView(){
   const items=state.tasks.map((task,i)=>({...task,i})).sort((a,b)=>Number(a.done)-Number(b.done)||(a.due||'9999').localeCompare(b.due||'9999'))
   return `<div class="row spaced"><p class="grow">桐木运行时会在到期当天提醒你</p><button id="newTask">新建待办</button></div>`+(items.length?
     items.map(t=>`<div class="row task"><input type="checkbox" aria-label="完成待办" data-check="${t.i}" ${t.done?'checked':''}>
-      <div class="grow"><div class="${t.done?'done':''}">${esc(t.title)}</div><small class="${!t.done&&t.due&&t.due<=localDay()?'warn':''}">${esc([t.project,t.owner,t.due||'未设提醒'].filter(Boolean).join(' · '))}</small></div>
+      <div class="grow"><div class="${t.done?'done':''}">${esc(t.title)}</div><small class="${!t.done&&t.due&&t.due<=localDay()?'warn':''}">${esc([t.project,t.owner,t.due||'未设提醒',t.time].filter(Boolean).join(' · '))}</small></div>
       <button class="link" data-edit="${t.i}">编辑</button></div>`).join(''):
     '<div class="hero"><h2>还没有待办</h2><p>拖入会议纪要，自动提取事项、负责人和截止日期。</p></div>')
 }
@@ -102,12 +102,14 @@ function editTask(index){
     <label>事项<input id="title" maxlength="500" value="${esc(t.title)}" autofocus></label>
     <label>负责人（可选）<input id="owner" value="${esc(t.owner)}"></label>
     <label>日期（可选）<input id="due" type="date" value="${esc(t.due)}"></label>
+    <label>时间（可选）<input id="time" type="time" value="${esc(t.time)}"></label>
     <button id="saveTask" class="primary">保存</button> ${t.title?'<button id="removeTask">移除</button>':''}`)
   $('#saveTask').onclick=()=>{
     const title=$('#title').value.trim()
     if(!title)return $('#title').focus()
     const due=$('#due').value
-    state.tasks[index]={...t,title,due,owner:$('#owner').value.trim(),done:!!t.done,notified:due===t.due?t.notified:false}
+    const time=due?$('#time').value:''
+    state.tasks[index]={...t,title,due,time,owner:$('#owner').value.trim(),done:!!t.done,notified:due===t.due&&time===(t.time||'')?t.notified:false}
     save();modal.close();render();remind()
   }
   if(t.title)$('#removeTask').onclick=()=>{state.tasks.splice(index,1);save();modal.close();render()}
@@ -116,7 +118,7 @@ function keep(doc){
   const {project,tasks}=doc.result
   let added=0
   for(const t of tasks){
-    if(state.tasks.some(old=>old.project===project && old.title===t.title && old.owner===t.owner && old.due===t.due))continue
+    if(state.tasks.some(old=>old.project===project && old.title===t.title && old.owner===t.owner && old.due===t.due && (old.time||'')===(t.time||'')))continue
     state.tasks.push({...t,project,done:false})
     added++
   }
@@ -126,8 +128,11 @@ function keep(doc){
   remind()
 }
 async function remind(){
-  const today=localDay()
-  const due=state.tasks.filter(t=>t.due&&t.due<=today&&!t.done&&!t.notified)
+  const now=new Date()
+  const today=localDay(now)
+  const time=now.toTimeString().slice(0,5)
+  const due=state.tasks.filter(t=>t.due && !t.done && !t.notified &&
+    (t.due<today || (t.due===today && (!t.time||t.time<=time))))
   if(!due.length)return
   const message=due.length===1?due[0].title:due.length+' 条待办已到期'
   if(await api.notify(message)){
@@ -167,7 +172,7 @@ export async function ingest(input,refresh=false){
     const key=id||crypto.randomUUID()
     if(refresh && !docs.has(key))return
     const old=docs.get(key)
-    const doc={text,name,id,partial:input.partial??(/\.(png|jpe?g|webp)$/i.test(name)||!id)}
+    const doc={text,name,id,now:old?.now||new Date(),partial:input.partial??(/\.(png|jpe?g|webp)$/i.test(name)||!id)}
     inspect(doc)
     if(old?.scene && old.result.project===doc.result.project){
       doc.scene=old.scene

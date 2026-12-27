@@ -25,4 +25,17 @@ if plistlib.loads(sys.stdin.buffer.read()) != {sys.argv[1]:True}:
 }
 check_binary "$app" local.tongmu.mini com.apple.security.device.audio-input
 check_binary "$app/Contents/MacOS/node" local.tongmu.mini.node com.apple.security.cs.allow-jit
+framework="$app/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$framework" ]]; then
+    for helper in "$framework" "$framework/Versions/B/"{Autoupdate,Updater.app,XPCServices/Downloader.xpc,XPCServices/Installer.xpc}; do
+        details=$(codesign --display --verbose=4 "$helper" 2>&1)
+        grep -Eq '^CodeDirectory .*flags=.*[(,]runtime[,)]' <<< "$details"
+        if [[ "$mode" == release ]]; then
+            grep -Fqx "TeamIdentifier=$TONGMU_TEAM_ID" <<< "$details"
+            grep -q '^Timestamp=.' <<< "$details"
+        else
+            grep -Fxq 'Signature=adhoc' <<< "$details"
+        fi
+    done
+fi
 echo "PASS $mode signature, hardened runtime and per-executable entitlements"
