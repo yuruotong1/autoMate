@@ -96,10 +96,12 @@ test('Update binds release, repo, digest and notes and cleans failed downloads',
       assert.deepEqual(readdirSync(dir),[])
     }
   }
+  const progress=[]
   const file=await updates.download(m,config,dir,async url=>{
     assert.equal(url,'https://github.com/test/repo/releases/download/desktop-v0.6.0-29/Tongmu-0.6.0-29-win-x64.exe')
-    return new Response(bytes)
-  })
+    return {ok:true,body:[bytes.subarray(0,3),bytes.subarray(3)]}
+  },percent=>progress.push(percent))
+  assert.deepEqual(progress,[Math.floor(300/bytes.length),99])
   assert.deepEqual(readFileSync(file),bytes)
   assert.equal(readdirSync(dir).length,1)
   assert.match(file,/\.exe$/)

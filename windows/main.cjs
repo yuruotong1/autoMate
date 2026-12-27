@@ -116,13 +116,18 @@ function handlers(){
     if(!config.key||smoke)return null
     checking??=updates.check(config).finally(()=>{checking=null})
     available=await checking
-    return available && {version:available.version,build:available.build,notes:available.notes}
+    // Bind the confirmation to the exact signed offer, including its notes.
+    return available && {version:available.version,build:available.build,notes:available.notes,offer:available.signature}
   })
-  handle('install',async()=>{
-    if(!available||installing||process.platform!=='win32'||smoke)return
+  handle('install',async offer=>{
+    const selected=available
+    if(!selected||!offer||selected.signature!==offer)return 'changed'
+    if(installing||process.platform!=='win32'||smoke)throw Error('无法启动更新')
     installing=true
     try{
-      const exe=await updates.download(available,config,updateDir)
+      const exe=await updates.download(selected,config,updateDir,fetch,percent=>{
+        if(!win.isDestroyed())win.webContents.send('update-progress',percent)
+      })
       const child=spawn(exe,['--updated'],{detached:true,stdio:'ignore',windowsHide:false})
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject)})
       child.unref()

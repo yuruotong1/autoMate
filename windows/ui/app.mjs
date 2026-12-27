@@ -289,29 +289,51 @@ async function recheck(){
     for(const doc of docs.values())if(doc.id)await ingest(await api.read(doc.id),true)
   }finally{busy=false}
 }
+let updating=false
+api.onProgress(percent=>{
+  if(updating)$('#update').textContent='正在下载 · '+percent+'%'
+})
 async function check(manual=false){
-  if(!updates||(!manual&&!state.automatic))return
+  if(!updates||updating||(!manual&&!state.automatic))return
   const button=$('#update')
   button.disabled=true
   try{
-    newVersion=await api.check()
+    const result=await api.check()
+    if(updating)return
+    newVersion=result
     button.textContent=newVersion?'有更新 · '+newVersion.version:'检查更新'
     button.classList.toggle('ready',!!newVersion)
     if(manual && !newVersion)toast('已是最新版本')
     if(manual && newVersion)offer()
   }catch{if(manual)toast('无法验证更新，请稍后重试')}
-  finally{button.disabled=false}
+  finally{button.disabled=updating}
 }
 function offer(){
-  dialog(`<h2>更新桐木</h2><p>${esc(newVersion.version)} · ${newVersion.build}</p><p>${esc(newVersion.notes)}</p>
+  const selected=newVersion
+  dialog(`<h2>更新桐木</h2><p>${esc(selected.version)} · ${selected.build}</p><p>${esc(selected.notes)}</p>
     <p>草稿和待办将保留。本次打开的材料在重启后需要重新打开。</p>
     <button class="primary" id="install">更新并重启</button>`)
   $('#install').onclick=async event=>{
     event.target.disabled=true
     modal.close()
-    if(!await save())return
-    toast('正在下载并核对安装包…',0)
-    try{await api.install()}catch{toast('更新未完成，已保留当前版本。请稍后重试。')}
+    const button=$('#update')
+    updating=true
+    button.disabled=true
+    try{
+      if(!await save())return
+      button.textContent='正在下载…'
+      if(await api.install(selected.offer)==='changed'){
+        newVersion=null
+        button.classList.remove('ready')
+        toast('更新内容有变，请重新确认。')
+      }else toast('已验证安装包，正在重启…',0)
+    }catch{toast('更新未完成，已保留当前版本。请稍后重试。')}
+    finally{
+      updating=false
+      button.disabled=false
+      button.textContent=newVersion?'有更新 · '+newVersion.version:'检查更新'
+    }
+    if(!newVersion)await check(true)
   }
 }
 const actions={

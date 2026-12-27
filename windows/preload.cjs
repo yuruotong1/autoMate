@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('desktop',{
   check:invoke('check'),install:invoke('install'),notify:invoke('notify'),
   livePanel:invoke('live-panel'),liveCheck:invoke('live-check'),liveStop:invoke('live-stop'),
   onLiveEnd:fn=>ipcRenderer.on('live-ended',()=>fn()),
+  onProgress:fn=>ipcRenderer.on('update-progress',(_,percent)=>fn(percent)),
   onTasks:fn=>ipcRenderer.on('tasks',()=>fn()),
   drop:file=>{
     const path=webUtils.getPathForFile(file)

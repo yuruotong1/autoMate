@@ -49,7 +49,7 @@ async function check(config,request=fetch){
   }
   return validate(JSON.parse(Buffer.concat(chunks)),config)
 }
-async function download(manifest,config,dir,request=fetch){
+async function download(manifest,config,dir,request=fetch,progress=()=>{}){
   const m=validate(manifest,config)
   if(!m)throw Error('已是最新版本')
   const url='https://github.com/'+m.repo+'/releases/download/desktop-v'+m.version+'-'+m.build+'/'+installerName(m)
@@ -62,13 +62,15 @@ async function download(manifest,config,dir,request=fetch){
   // Opening the stream lazily can race cleanup when the first chunk is
   // oversized or the network fails before the file descriptor is ready.
   const handle=await open(partial,'wx',0o600)
-  let size=0
+  let size=0,reported=0
   async function* chunks(){
     for await(const chunk of response.body){
       size+=chunk.length
       if(size>m.size)throw Error('安装包大小异常')
       hash.update(chunk)
       yield chunk
+      const percent=Math.min(99,Math.floor(size*100/m.size))
+      if(percent>reported){reported=percent;progress(percent)}
     }
   }
   try{

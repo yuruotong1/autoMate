@@ -55,12 +55,10 @@ runs:
       shell: pwsh
       working-directory: windows
       run: |
-        $installer = Get-Item 'dist/Tongmu-*-win-x64.exe'
         $target = Join-Path $env:RUNNER_TEMP 'TongmuTest'
         $profileDir = Join-Path $env:RUNNER_TEMP 'TongmuProfile'
-        function Install-TongmuTestBuild([string]$SetupFile, [switch]$Upgrade) {
+        function Install-TongmuPreviousBuild([string]$SetupFile) {
           $params = @('/S')
-          if ($Upgrade) { $params += '--updated' }
           $params += "/D=$target"
           $setup = Start-Process -FilePath $SetupFile -ArgumentList $params -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer failed with $($setup.ExitCode)" }
@@ -75,11 +73,24 @@ runs:
         curl.exe -fsSL --retry 3 -o $old 'https://github.com/yuruotong1/autoMate/releases/download/desktop-v0.6.0-28/Tongmu-0.6.0-28-win-x64.exe'
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '3e6fea62007edb8d3b70eebbc99b6f6d418bfef8eb0e345fb23589984fa0072b') { throw 'Previous installer digest mismatch' }
-        $previous = Install-TongmuTestBuild $old
+        $previous = Install-TongmuPreviousBuild $old
         node tests/upgrade.mjs seed $previous $profileDir
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        $app = Install-TongmuTestBuild $installer.FullName -Upgrade
-        if ($previous -ne $app) { throw 'Upgrade moved the application' }
+        # Exercise the confirmation UI and the actual --updated installer.
+        # Only the local test client uses a disposable feed and key.
+        node tests/update-click.mjs $profileDir
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $deadline = (Get-Date).AddSeconds(100)
+        do {
+          Start-Sleep -Milliseconds 500
+          $restarted = Get-Process -Name Tongmu -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $previous -and $_.MainWindowHandle -ne 0 } |
+            Select-Object -First 1
+        } until ($restarted -or (Get-Date) -ge $deadline)
+        if (!$restarted) { throw 'Updated application did not reopen at the original location' }
+        $app = $restarted.Path
+        if (!$restarted.CloseMainWindow() -or !$restarted.WaitForExit(30000)) { throw 'Updated application did not close normally' }
+        Write-Host 'PASS automatic relaunch from the original install location'
         if ((Get-FileHash $app).Hash -ne (Get-FileHash 'dist/win-unpacked/Tongmu.exe').Hash) { throw 'Installer did not replace the previous binary' }
         node tests/upgrade.mjs verify $app $profileDir
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
