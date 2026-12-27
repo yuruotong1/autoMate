@@ -43,7 +43,7 @@ The script builds the native panel, bundles Node, the local MCP tools and Sparkl
 
 代码可以一直在云端改。GitHub Actions 的 `Desktop checks` 会在 Apple Silicon Mac 上编译、解压验收，并用一次性密钥检查更新包和更新说明的签名。普通提交和 PR 都不会发布给试用设备。
 
-Actions 不上传安装包产物，也不建立 npm 缓存。`Clean Actions storage` 会在构建结束后和每天清理：临时产物最多保留 1 天，已完成的运行记录保留 7 天，7 天未使用的旧缓存也会删除。供设备更新的安装包保存在 Releases，清理工作流不会删除它们。
+Actions 不上传安装包产物，也不建立 npm 缓存。`Clean Actions storage` 会在构建结束后和每天清理：删除超过 1 天的临时产物、超过 7 天的已完成运行记录，以及 7 天未使用的旧缓存。供设备更新的安装包保存在 Releases，清理工作流不会删除它们。
 
 首次配置时，在装有 Node.js 和已登录 GitHub CLI 的云端运行一次：
 
