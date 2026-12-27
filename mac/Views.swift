@@ -68,6 +68,7 @@ struct Mini:View {
         }.accessibilityLabel(model.listening ? "结束语音对话":(hasText ? "发送":"连续语音对话"))
     }
     private var iconState:(badge:String?,label:String) {
+        if model.following {return ("eye.fill","正在跟随文档，点击查看核对结果")}
         if model.listening {return ("mic.fill","语音输入中")}
         if model.observing {return ("eye.fill","正在看屏，点击查看指导")}
         if model.run != nil {return ("list.bullet","查看当前指导")}
@@ -78,7 +79,7 @@ struct Mini:View {
     }
     private var idle:some View {
         let state=iconState
-        return Button{model.expand?()}label:{Launcher(badge:state.badge)}
+        return Button{if model.following || !model.workHint.isEmpty {model.openWork?()}else{model.expand?()}}label:{Launcher(badge:state.badge)}
             .accessibilityLabel(state.label)
             .help(state.label+" · 右键可隐藏或退出桐木")
     }

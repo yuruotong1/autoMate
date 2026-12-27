@@ -6,13 +6,13 @@
 <key>CFBundleIconFile</key><string>autoMate.icns</string>
 <key>CFBundleName</key><string>桐木</string>
 <key>CFBundleDisplayName</key><string>桐木</string>
-<key>CFBundleVersion</key><string>17</string>
-<key>CFBundleShortVersionString</key><string>0.4.4</string>
+<key>CFBundleVersion</key><string>18</string>
+<key>CFBundleShortVersionString</key><string>0.5.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>点击麦克风开始连续对话，停顿后自动提交，点停止结束。</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>在本机识别中文语音，自动分句并在本机回复。</string>
-<key>NSScreenCaptureUsageDescription</key><string>语音询问画面时在本机读取当前整屏，或分析你明确选择的窗口。不采集系统声音。</string>
+<key>NSScreenCaptureUsageDescription</key><string>开启跟随时在本机核对前台文档窗口。主动询问画面或启动逐步指导时读取当前显示器。不采集系统声音。</string>
 </dict></plist>

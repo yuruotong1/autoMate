@@ -37,7 +37,7 @@ struct WorkView:View {
     }
     private var reports:[WorkReport] {
         let pending=center.selection==nil ? center.inbox:[]
-        let pendingKeys=Set(pending.map(\.id))
+        let pendingKeys=Set(center.inbox.map(\.id))
         let stored=center.ledger.reports.filter{(center.selection==nil || center.selection==$0.project) && !pendingKeys.contains($0.id)}
         return (pending+stored).sorted{$0.date>$1.date}.filter{
             query.isEmpty || ($0.title+$0.scene).localizedCaseInsensitiveContains(query)
@@ -231,6 +231,7 @@ struct WorkView:View {
             VStack(spacing:0){
                 header
                 Divider()
+                FollowBar(center:center,follow:center.follow)
                 if !center.message.isEmpty {Text(center.message).foregroundStyle(amber).padding(10).textSelection(.enabled)}
                 if let alert=center.alert {
                     HStack {
@@ -292,7 +293,7 @@ private struct ProjectForm:View {
                     Button("删除项目",role:.destructive){deleting=true}
                     .confirmationDialog("同时清除该项目的待办和核对记录，原始文件会保留。",isPresented:$deleting){
                         Button("删除项目和记录",role:.destructive){
-                            if center.change({$0.remove(draft.id)}){center.selection=nil;dismiss()}
+                            if center.removeProject(draft.id){dismiss()}
                         }
                     }
                 }
@@ -474,5 +475,96 @@ private struct ReportDetail:View {
         .sheet(isPresented:$adding,onDismiss:{project=center.selection}){
             ProjectForm(center:center,draft:WorkProject(name:"",code:""))
         }
+    }
+}
+
+private struct FollowBar:View {
+    @ObservedObject var center:WorkCenter
+    @ObservedObject var follow:WorkFollow
+    @ViewState private var details=false
+    var body:some View {
+        HStack(spacing:12){
+            Image(systemName:follow.enabled ? "eye.fill":"macwindow").font(.title3).foregroundStyle(pine)
+            VStack(alignment:.leading,spacing:3){
+                if let snap=follow.snapshot {
+                    let report=snap.report
+                    let name=center.ledger.projects.first{$0.id==report.project}?.name ?? "项目待确认"
+                    Text(name+" · "+report.scene).fontWeight(.medium).lineLimit(1)
+                    Text("上次可见内容 · "+(report.reference ? "参考资料":report.summary)).foregroundStyle(muted).font(.caption)
+                }else if follow.denied {
+                    Text("未开启屏幕录制权限，可继续核对文件或粘贴正文。")
+                    Text("在系统设置中允许桐木录屏，按系统提示重新打开后再开启。").font(.caption).foregroundStyle(muted)
+                }else{
+                    Text(follow.status.isEmpty ? "边写边检查，自动切换项目和场景":follow.status).fontWeight(.medium)
+                    Text("只看前台的 Word、WPS、Pages、文本编辑、预览和 Notion。仅记录核对统计，不保存画面。")
+                        .font(.caption).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            Spacer(minLength:2)
+            if follow.snapshot != nil {Button("查看与纠正"){details=true}}
+            if follow.denied {
+                Button("系统设置"){
+                    if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"){
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+            Button(follow.enabled ? "停止跟随":follow.denied ? "重试":"跟随文档"){
+                if follow.enabled{follow.stop()}else{follow.start()}
+            }.foregroundStyle(pine)
+        }.padding(.horizontal,26).padding(.vertical,11).background(pine.opacity(0.055))
+        .sheet(isPresented:$details){
+            if let snap=follow.snapshot {WindowReview(center:center,follow:follow,key:snap.window.key)}
+        }
+        .onChange(of:follow.snapshot?.window.key){_,_ in details=false}
+    }
+}
+
+private struct WindowReview:View {
+    @ObservedObject var center:WorkCenter
+    @ObservedObject var follow:WorkFollow
+    let key:String
+    @ViewState private var project:UUID?
+    @ViewState private var scene=""
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        VStack(alignment:.leading,spacing:14){
+            if let snapshot=follow.snapshot,snapshot.window.key==key {
+                let report=snapshot.report
+                Text(report.title).font(.title2.bold()).lineLimit(1)
+                Text(report.summary+" · "+report.reason).foregroundStyle(pine)
+                if !report.reference {
+                    HStack{
+                        Picker("项目",selection:$project){
+                            Text("自动判断").tag(nil as UUID?)
+                            ForEach(center.ledger.projects){p in Text(p.name).tag(Optional(p.id))}
+                        }
+                        Picker("场景",selection:$scene){
+                            Text("自动判断").tag("")
+                            ForEach(center.scenes){s in Text(s.name).tag(s.id)}
+                        }
+                        Button("应用到此窗口"){
+                            follow.correct(key,project:project,scene:scene.isEmpty ? nil:scene)
+                        }
+                    }.onAppear{project=report.project;scene=report.sceneID}
+                    Text(center.message.isEmpty ? "本次跟随期间记住此窗口与标题，明确的项目编号冲突时停止归类。":center.message).foregroundStyle(muted)
+                }else{Text("参考资料不写入项目进展。")}
+                Divider()
+                ScrollView{
+                    VStack(alignment:.leading,spacing:12){
+                        if report.issues.isEmpty {Text("仅核对当前能识别的字段。要检查完整内容，请选取原文件。")}
+                        ForEach(report.issues){issue in
+                            VStack(alignment:.leading,spacing:6){
+                                Text(issue.field+" · "+issue.message).foregroundStyle(amber)
+                                Text(issue.evidence)
+                                Text(issue.advice).foregroundStyle(muted)
+                                Text("依据  "+issue.source).font(.caption).foregroundStyle(pine)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }
+                    }.textSelection(.enabled)
+                }
+            }
+            HStack{Spacer();Button("完成"){dismiss()}.keyboardShortcut(.defaultAction)}
+        }.padding(24).frame(width:620,height:420)
     }
 }

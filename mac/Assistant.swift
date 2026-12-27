@@ -61,6 +61,7 @@ final class Assistant:ObservableObject {
     @Published private(set) var run:SkillRun?
     var prepareRun:(()->Void)?
     var revealTarget:((CGRect)->Void)?
+    @Published var following=false
     @Published var workHint=""
     var openWork:(()->Void)?
     var openWriting:((Skill)->Void)?

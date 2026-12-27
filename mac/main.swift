@@ -60,10 +60,18 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             self.model.workHint=hint ?? ""
             self.resize()
         }
+        center.follow.changed={ [weak self] active in
+            guard let self else{return}
+            if active {self.model.stopRun();self.model.compact=true;self.show(passive:true)}
+            self.model.following=active
+            self.resize()
+        }
+        center.follow.showWork=model.openWork
         center.start()
         model.openWriting={ [weak self] skill in self?.writeDocument(skill) }
         model.prepareRun={ [weak self] in
             guard let self else{return}
+            self.center.follow.stop()
             self.home?.orderOut(nil)
             self.editor?.orderOut(nil)
             self.writer?.close()
@@ -94,7 +102,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         model.expand={ [weak self] in self?.expand() }
         sizing=model.objectWillChange.receive(on:DispatchQueue.main).sink{[weak self] _ in
             guard let self else{return}
-            if self.model.miniSize != self.panel.frame.size || self.model.observing != self.lastWatch {self.resize()}
+            if self.model.miniSize != self.panel.frame.size || (self.model.observing || self.model.following) != self.lastWatch {self.resize()}
         }
         model.update={ [weak self] in DispatchQueue.main.async{self?.resize()} }
         let shortcut=HotKey(key:.space,modifiers:[.option])
@@ -157,7 +165,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{expand();return true}
     func resize(){
-        let observing=model.observing;lastWatch=observing
+        let observing=model.observing || model.following;lastWatch=observing
         let passiveGuide=model.run != nil && !model.compact
         if passiveGuide && outsideClick==nil {
             outsideClick=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){ [weak self] _ in
@@ -169,7 +177,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
         status.button?.image=observing ? NSImage(systemSymbolName:"eye.fill",accessibilityDescription:"观察中") : Brand.tray
         status.button?.title=model.workHint.isEmpty ? "":" •"
-        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
+        status.button?.toolTip=(installed ? "桐木  ⌥ 空格":"桐木")+(model.following ? " · 正在跟随文档，右键可停止":observing ? " · 正在观察当前显示器，右键可停止":" · 右键菜单")
         let top=panel.frame.maxY
         let size=model.miniSize
         let limit=(panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
@@ -222,7 +230,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         if panel.isKeyWindow {panel.resignKey()}
         show(passive:true)
     }
-    func hide(){model.stopRun();board.clear();model.cancelWindowChoice();model.stopVoice();model.compact=true;panel.orderOut(nil)}
+    func hide(){center.follow.stop();model.stopRun();board.clear();model.cancelWindowChoice();model.stopVoice();model.compact=true;panel.orderOut(nil)}
     private func shortcutPressed(){
         let now=ProcessInfo.processInfo.systemUptime
         guard now-shortcutTime > 0.12 else{return}
@@ -259,7 +267,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
     }
     @objc func edit(){
-        writer?.close();model.stopRun();collapse()
+        center.follow.stop();writer?.close();model.stopRun();collapse()
         if editor==nil {
             let w=NSWindow(contentRect:NSRect(x:0,y:0,width:830,height:640),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
             w.title="桐木 · 场景与标准";w.isReleasedWhenClosed=false
@@ -286,6 +294,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         guard model.skills.indices.contains(item.tag) else{return}
         model.launch(model.skills[item.tag])
     }
+    @objc func stopFollowing(){center.follow.stop()}
     @objc func endVoice(){model.stopVoice()}
     func actions(controls:Bool)->NSMenu{
         let menu=NSMenu()
@@ -298,6 +307,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         menu.items.last?.keyEquivalent="1"
         menu.items.last?.image=NSImage(systemSymbolName:"rectangle.grid.2x2",accessibilityDescription:nil)
         menu.addItem(.separator())
+        if center.follow.enabled {add("停止跟随文档",#selector(stopFollowing))}
         if controls {
             if panel.isVisible && !model.compact {add("收起到图标",#selector(shrink))}
             if model.run != nil {add("结束指导",#selector(endSkill))}
@@ -346,7 +356,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func applicationWillTerminate(_ note:Notification){
         if let outsideClick {NSEvent.removeMonitor(outsideClick)}
-        key=nil;model.shutdown();StepClipboard.shared.clean()
+        center.follow.stop();key=nil;model.shutdown();StepClipboard.shared.clean()
     }
 }
 // Exercise real packaged chat from synthetic partials without starting audio.

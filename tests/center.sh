@@ -15,4 +15,4 @@ for i in mac/*.swift; do
   if [[ "$i" != "mac/main.swift" ]]; then files+=("$i"); fi
 done
 swiftc -swift-version 5 -module-cache-path "$PWD/assist/.build/cache" -target arm64-apple-macosx14.0 "${files[@]}" tests/center/main.swift -o "$tmp/check"
-"$tmp/check" "$tmp"
+"$tmp/check" "$tmp" "$@"

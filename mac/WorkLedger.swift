@@ -29,6 +29,7 @@ struct WorkLedger: Codable {
     var reports=[WorkReport]()
     var todos=[WorkTodo]()
     var events=[WorkEvent]()
+    var pendingKeys:Set<String>?
 
     mutating func log(_ project:UUID,_ text:String,source:String="",now:Date=Date()){
         events.insert(WorkEvent(project:project,date:now,text:text,source:source),at:0)
@@ -71,15 +72,28 @@ struct WorkLedger: Codable {
         }
     }
     mutating func forgetReport(_ key:String){
+        pendingKeys?.remove(key)
         bindings.removeValue(forKey:key)
         reports.removeAll{$0.id==key}
         // Preserve manually edited tasks and completed work.
         todos.removeAll{$0.source==key && !$0.done && $0.manual != true}
     }
+    // A file replaced in place must stop contributing to comparisons even
+    // across relaunch. Keep existing tasks until the user resolves the move.
+    mutating func hold(_ key:String){
+        guard let old=reports.first(where:{$0.id==key}),let project=old.project else{return}
+        reports.removeAll{$0.id==key}
+        bindings.removeValue(forKey:key)
+        pendingKeys=(pendingKeys ?? []).union([key])
+        log(project,"归属变化，已暂停比对",source:old.title)
+    }
     mutating func assign(_ key:String,to binding:WorkBinding){
         if let old=reports.first(where:{$0.id==key}),old.project != binding.project || old.sceneID != binding.scene{
             forgetReport(key)
             if let p=old.project { log(p,"已移出本项目 · "+old.title) }
+        }
+        if pendingKeys?.remove(key) != nil {
+            todos.removeAll{$0.source==key && $0.project != binding.project && !$0.done && $0.manual != true}
         }
         bindings[key]=binding
     }

@@ -64,6 +64,7 @@ final class WorkCenter:ObservableObject {
     @Published var message=""
     @Published private(set) var busy=false
     @Published var alert:WorkTodo?
+    lazy var follow=WorkFollow(center:self)
     private var inputs=[String:WorkInput]()
     private var damaged=false
     private let file:URL
@@ -123,18 +124,19 @@ final class WorkCenter:ObservableObject {
         inputs[input.key]=input
         let report=WorkReview.inspect(input,scenes:scenes,projects:ledger.projects,binding:ledger.bindings[input.key])
         var recorded=false
-        if report.canRecord {
-            let exists=ledger.reports.first{$0.id==report.id}
-            if let exists,exists.project != report.project || exists.sceneID != report.sceneID {
-                message="文件内容与上次归类不同，请重新选择项目和场景。"
-            }else{
-                var next=ledger
-                let modified=next.record(report)
-                recorded = !modified || change{$0=next}
-                if modified && watch && recorded {
-                    let count=ledger.compared(report).issues.count
-                    attention?(count==0 ? "重新核对后未发现规则内问题":"文件有更新 · \(count) 项待核对")
-                }
+        if let old=ledger.reports.first(where:{$0.id==report.id}),
+           old.project != report.project || old.sceneID != report.sceneID || !report.canRecord {
+            change{$0.hold(report.id)}
+        }
+        if ledger.pendingKeys?.contains(report.id)==true {
+            message="文件内容与上次归类不同，已暂停比对。请重新选择项目和场景。"
+        }else if report.canRecord {
+            var next=ledger
+            let modified=next.record(report)
+            recorded = !modified || change{$0=next}
+            if modified && watch && recorded {
+                let count=ledger.compared(report).issues.count
+                attention?(count==0 ? "重新核对后未发现规则内问题":"文件有更新 · \(count) 项待核对")
             }
         }
         inbox.removeAll{$0.id==input.key}
@@ -153,6 +155,15 @@ final class WorkCenter:ObservableObject {
         guard change({$0.forgetReport(key)}) else{return false}
         inbox.removeAll{$0.id==key}
         inputs[key]=nil;sources[key]=nil;stamp[key]=nil;return true
+    }
+    func removeProject(_ id:UUID)->Bool {
+        let keys=Set(ledger.reports.filter{$0.project==id}.map(\.id)+inbox.filter{$0.project==id}.map(\.id))
+        guard change({$0.remove(id)}) else{return false}
+        follow.stop()
+        inbox.removeAll{keys.contains($0.id)}
+        for key in keys {inputs[key]=nil;sources[key]=nil;stamp[key]=nil}
+        selection=nil
+        return true
     }
     func refresh(_ project:UUID){
         let keys=ledger.reports.filter{$0.project==project}.map(\.id)
