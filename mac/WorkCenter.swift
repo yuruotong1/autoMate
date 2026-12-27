@@ -64,6 +64,30 @@ final class WorkCenter:ObservableObject {
     @Published private(set) var inbox=[WorkReport]()
     @Published var message=""
     @Published private(set) var loading=false
+    private struct Import {
+        let url:URL
+        let key:String
+        let replacing:String?
+        let id=UUID()
+    }
+    private var pendingFiles=[Import]()
+    private var fileErrors=[String]()
+    private var batchKeys=Set<String>()
+    private var batchResults=[String]()
+    @Published private(set) var openedKeys=[String]()
+    func clearOpened(){openedKeys=[]}
+    func visibleReports(query:String)->[WorkReport] {
+        let pending=selection==nil ? inbox:[]
+        let pendingKeys=Set(inbox.map(\.id))
+        let stored=ledger.reports.filter{(selection==nil || selection==$0.project) && !pendingKeys.contains($0.id)}
+        let rank=Dictionary(uniqueKeysWithValues:openedKeys.enumerated().map{($0.element,$0.offset)})
+        return (pending+stored).sorted{
+            let a=rank[$0.id] ?? Int.max,b=rank[$1.id] ?? Int.max
+            return a==b ? $0.date>$1.date:a<b
+        }.filter{
+            query.isEmpty || ($0.title+$0.scene).localizedCaseInsensitiveContains(query)
+        }
+    }
     private var polling=false
     private var rescan=false
     var busy:Bool {loading || polling}
@@ -302,7 +326,7 @@ final class WorkCenter:ObservableObject {
     }
     func check(_ input:WorkInput,watch:Bool=false,importing:Bool=false){
         inputs[input.key]=input
-        if !watch {intakeRequest+=1}
+        if !watch {intakeRequest+=1;openedKeys=[input.key]}
         var next=ledger
         var report=WorkReview.inspect(input,scenes:scenes,projects:ledger.projects,binding:ledger.bindings[input.key])
         if importing,!watch,let project=WorkIntake.project(for:input,review:report,scenes:scenes,ledger:ledger) {
@@ -534,7 +558,9 @@ final class WorkCenter:ObservableObject {
         let job=Task.detached(priority:.userInitiated){SkillContext.ocr(image)}
         Task{@MainActor [weak self] in
             let words=await job.value
-            self?.loading=false;self?.receiveText(words,image:true)
+            guard let self else{return}
+            self.receiveText(words,image:true)
+            self.finishImport()
         }
     }
     func checkAsDocument(_ key:String){
@@ -569,41 +595,68 @@ final class WorkCenter:ObservableObject {
             if result == .OK {self?.read(panel.urls,replacing:key)}
         }
     }
+    // File events can arrive while a paste is still running OCR. Keep every
+    // accepted file in order and keep at most one document decoder active.
     func read(_ urls:[URL],replacing:String?=nil){
-        guard !loading,!urls.isEmpty else{return}
-        guard urls.count<=20 else{message="每次最多核对 20 份文档。";return}
-        loading=true;message=""
-        let request=UUID()
-        let keys=urls.map{WorkInput.fingerprint($0.standardizedFileURL.path)}
-        for key in keys {reading[key]=request}
-        let batch=Task.detached(priority:.userInitiated){
-            urls.map{url in
-                let source=WorkFile(url)
-                return (source,Result{try source.read()})
+        guard !urls.isEmpty else{return}
+        if !loading {message=""}
+        defer {if !loading {finishImport()}}
+        if urls.count>20 || (replacing != nil && urls.count != 1) {
+            importError(replacing==nil ? "每次最多核对 20 份文档。":"请只选择一份原件。")
+            return
+        }
+        for url in urls {
+            guard WorkFile.accepts(url) else{importError("请选择本地文档或截图。");continue}
+            let key=WorkInput.fingerprint(url.standardizedFileURL.path)
+            guard !batchKeys.contains(key) else{continue}
+            guard batchKeys.count<20 else{importError("本次最多核对 20 份文档，请稍后打开其余文件。");break}
+            let request=Import(url:url,key:key,replacing:replacing)
+            batchKeys.insert(key)
+            reading[key]=request.id
+            pendingFiles.append(request)
+        }
+    }
+    private func importError(_ text:String){
+        if !fileErrors.contains(text) {fileErrors.append(text)}
+    }
+    private func finishImport(){
+        if !message.isEmpty {importError(message)}
+        guard !pendingFiles.isEmpty else{
+            if !batchResults.isEmpty {
+                openedKeys=batchResults
+                if openedKeys.count>1 {selection=nil}
             }
+            message=fileErrors.joined(separator:"\n")
+            fileErrors=[];batchResults=[];batchKeys.removeAll()
+            loading=false
+            refreshAlerts()
+            return
+        }
+        loading=true;message=""
+        let request=pendingFiles.removeFirst()
+        let key=request.key
+        guard reading[key]==request.id else{finishImport();return}
+        let job=Task.detached(priority:.userInitiated){
+            let source=WorkFile(request.url)
+            return (source,Result{try source.read()})
         }
         Task{@MainActor [weak self] in
-            let results=await batch.value
+            let (source,result)=await job.value
             guard let self else{return}
-            var errors=[String]()
-            for (source,result) in results {
-                let key=source.key
-                guard self.reading[key]==request else{continue}
-                self.reading[key]=nil
-                switch result{
-                case .success(.some(let copy)):
-                    if let replacing {self.relocate(replacing,source:source,copy:copy)}
-                    else{self.receive(copy,source:source,watch:false)}
-                case .success(.none):break
-                case .failure(let error):
-                    if self.sources[key] != nil {self.suspend(key)}
-                    errors.append(source.url.lastPathComponent+" · "+error.localizedDescription)
-                }
+            defer{self.finishImport()}
+            guard self.reading[key]==request.id else{return}
+            self.reading[key]=nil
+            switch result{
+            case .success(.some(let copy)):
+                let before=self.intakeRequest
+                if let replacing=request.replacing {self.relocate(replacing,source:source,copy:copy)}
+                else{self.receive(copy,source:source,watch:false)}
+                if self.intakeRequest != before,self.hasInput(key) {self.batchResults.append(key)}
+            case .success(.none):break
+            case .failure(let error):
+                if self.sources[key] != nil {self.suspend(key)}
+                self.importError(source.url.lastPathComponent+" · "+error.localizedDescription)
             }
-            self.loading=false
-            if urls.count>1 {self.selection=nil}
-            if !errors.isEmpty {self.message=errors.joined(separator:"\n")}
-            self.refreshAlerts()
         }
     }
 }

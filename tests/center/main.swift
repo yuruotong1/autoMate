@@ -702,3 +702,48 @@ func existingPlan()throws {
     print("PASS explicit no-ID plan start, stale file rejection, duplicate method isolation, paste, reference and OCR exclusions")
 }
 try existingPlan()
+
+func fileDelivery() throws {
+    let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+    let model=Assistant(),store=root.appendingPathComponent("arrival.json")
+    let center=WorkCenter(model:model,store:store)
+    let first=root.appendingPathComponent("测试记录 初稿 #1.txt")
+    let second=root.appendingPathComponent("测试记录 终稿.txt")
+    let minutes=root.appendingPathComponent("会议纪要.md")
+    let body="项目编号：F-320\n项目名称：自动归类验证\n"
+    try (body+(try String(contentsOf:root.appendingPathComponent("record.txt")))).write(to:first,atomically:true,encoding:.utf8)
+    try (body+(try String(contentsOf:root.appendingPathComponent("revised.txt")))).write(to:second,atomically:true,encoding:.utf8)
+    try (body+"会议时间：上午\n参会人员：小林\n会议议题：审核\n负责人：小林\n截止日期：2038-01-02\n待办事项：交付验证文件\n").write(to:minutes,atomically:true,encoding:.utf8)
+    let absent=root.appendingPathComponent("已移动.docx")
+    center.read([first,first])
+    precondition(center.loading)
+    center.read([absent,second])
+    center.read([minutes])
+    wait{!center.busy}
+    func names()->[String]{center.visibleReports(query:"").map(\.title)}
+    precondition(center.intakeRequest==3 && center.message.contains("已移动.docx"),center.message)
+    precondition(names()==[first,second,minutes].map(\.lastPathComponent),"\(names())")
+    precondition(center.ledger.projects.count==1 && center.ledger.todos.count==1)
+    let history=center.ledger.events.count, dates=center.ledger.reports.map(\.date)
+    center.read([first]);wait{!center.busy}
+    precondition(center.message.isEmpty && names().first==first.lastPathComponent)
+    precondition(center.ledger.events.count==history && center.ledger.reports.map(\.date)==dates)
+    precondition(center.visibleReports(query:"终稿").first?.title==second.lastPathComponent)
+    center.clearOpened()
+    precondition(names().first==minutes.lastPathComponent)
+    center.read([minutes,minutes]);wait{!center.busy}
+    precondition(center.ledger.todos.count==1 && center.intakeRequest==5)
+    let remote=URL(string:"file://untrusted.invalid"+first.absoluteString.dropFirst(7))!
+    center.read([remote,URL(string:"https://example.invalid/a.docx")!,root])
+    precondition(!center.loading && center.message.contains("本地") && center.intakeRequest==5)
+    center.read(Array(repeating:first,count:21))
+    precondition(!center.loading && center.message.contains("20") && center.intakeRequest==5)
+    let restored=WorkCenter(model:model,store:store)
+    restored.start()
+    restored.read([first,minutes])
+    wait{!restored.busy}
+    precondition(restored.visibleReports(query:"").prefix(2).map(\.title)==[first,minutes].map(\.lastPathComponent))
+    precondition(restored.ledger.todos.count==1 && restored.ledger.events.count==history)
+    print("PASS rapid file delivery, deduplication, mixed results, reopen order, restart, remote and batch limits")
+}
+try fileDelivery()

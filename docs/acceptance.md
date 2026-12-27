@@ -9,6 +9,12 @@
 3. 正式版另验 Developer ID、时间戳、公证票据和系统分发检查。在另一台没有开发工具和模型的 Mac 上从浏览器下载，按安装盘提示安装，推出后启动。拒绝麦克风与屏幕权限，仍能打开试用材料并完成核对。禁止通过关闭系统安全检查代替验收。
 4. 用无敏感内容的测试项目验证原位更新。先记一条待办，保存一份草稿并退出，再替换应用，确认草稿和提醒仍在，搜索里只出现一份桐木。
 
+## 访达直接核对
+
+- 在已登录的 Mac 上运行 `bash tests/finder.sh`。它短暂打开独立测试窗口，使用系统文件打开事件传入虚构的 Word 和 Markdown。检查冷启动、已运行但隐藏窗口、复用同一进程、自动识别项目、两条问题和一条待办。测试使用独立偏好及临时工作台，结束后清理测试包。加 `--preview` 可将测试窗口内容渲染到本机构建目录。
+- 另用 `bash tests/center.sh` 检查连续打开、重复文件、批次上限、部分失败、原件未改动时的置顶与去重、重启复查。手动复核时先切到待办或输入搜索词，再从访达打开文件，核对结果应直接回到顶部。后台复查不应触发这一跳转。
+- 仅注册为备选查看器。核对 [Apple 文件类型声明](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundledocumenttypes)和 [AppKit 文件打开事件](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/application%28_%3Aopen%3A%29)，确认测试前后已有的默认编辑器不变。
+
 ## 体验标准
 
 - 首次启动无需账户、表单、录屏或模型就能比较示例原稿和修改稿。让首次使用者在没有口头指导的情况下指出一处原文问题，再换成自己的脱敏材料。[Apple 的首次使用建议](https://developer.apple.com/design/human-interface-guidelines/onboarding)

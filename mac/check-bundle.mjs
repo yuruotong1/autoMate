@@ -7,6 +7,19 @@ import {homedir} from 'node:os'
 const root=resolve(process.argv[2],'Contents')
 const res=join(root,'Resources')
 const bin=join(root,'MacOS')
+const info=spawnSync('/usr/bin/plutil',['-convert','json','-o','-',join(root,'Info.plist')],{encoding:'utf8'})
+assert.equal(info.status,0,info.stderr)
+const plist=JSON.parse(info.stdout)
+assert.equal(plist.CFBundleIdentifier,'local.tongmu.mini')
+assert.equal(plist.LSUIElement,true)
+assert.equal(plist.CFBundleDocumentTypes.length,1)
+const [files]=plist.CFBundleDocumentTypes
+assert.equal(files.CFBundleTypeRole,'Viewer')
+assert.equal(files.LSHandlerRank,'Alternate')
+for(const type of ['org.openxmlformats.wordprocessingml.document','com.adobe.pdf','public.png','net.daringfireball.markdown']){
+  assert.ok(files.LSItemContentTypes.includes(type),type)
+}
+assert.ok(!files.LSItemContentTypes.includes('public.data'))
 assert.deepEqual(readdirSync(bin).sort(),['Tongmu','node'])
 for(const file of ['Node-LICENSE','Dependencies.txt','LICENSE','samples.json']){
   assert.ok(existsSync(join(res,file)))

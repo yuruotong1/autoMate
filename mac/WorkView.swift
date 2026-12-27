@@ -48,16 +48,11 @@ struct WorkView:View {
         }
     }
     private var reports:[WorkReport] {
-        let pending=center.selection==nil ? center.inbox:[]
-        let pendingKeys=Set(center.inbox.map(\.id))
-        let stored=center.ledger.reports.filter{(center.selection==nil || center.selection==$0.project) && !pendingKeys.contains($0.id)}
-        return (pending+stored).sorted{$0.date>$1.date}.filter{
-            query.isEmpty || ($0.title+$0.scene).localizedCaseInsensitiveContains(query)
-        }
+        center.visibleReports(query:query)
     }
     private func sidebarRow(_ text:String,icon:String,project:UUID?=nil)->some View{
         let active=project==center.selection
-        return Button{center.selection=project;section=0;query=""}label:{
+        return Button{center.clearOpened();center.selection=project;section=0;query=""}label:{
             HStack(spacing:10) {
                 Image(systemName:icon).frame(width:18)
                 Text(text).lineLimit(1).truncationMode(.middle).help(text)
@@ -123,7 +118,7 @@ struct WorkView:View {
                 .keyboardShortcut("o",modifiers:.command).buttonStyle(.borderedProminent).tint(pine).disabled(center.loading)
         }.controlSize(.large).padding(.horizontal,26).frame(height:74)
     }
-    private func reportRow(_ raw:WorkReport)->some View {
+    private func reportRow(_ raw:WorkReport,expanded:Bool=false)->some View {
         let report=center.ledger.compared(raw)
         let note=center.noteSummary(report)
         let stale = !center.ledger.current(report.id)
@@ -147,7 +142,7 @@ struct WorkView:View {
                     if stale {
                         Text(center.missing.contains(report.id) ? "暂时读不到原件，点此重新定位。":"上次核对结果")
                             .font(.callout).foregroundStyle(amber)
-                    }else if note==nil,let first=report.issues.first {
+                    }else if !expanded,note==nil,let first=report.issues.first {
                         Text(first.field+" · "+first.message).font(.callout).foregroundStyle(amber).lineLimit(2).padding(.bottom,4)
                     }
                 }
@@ -201,7 +196,8 @@ struct WorkView:View {
     private func documentRow(_ skill:Skill,project:WorkProject)->some View {
         let saved=center.ledger.draft(project.id,skill.id)
         let candidates=reports.filter{$0.project==project.id && center.canDraft($0,with:skill)}
-        let source=candidates.count==1 ? candidates.first:nil
+        let opened=candidates.filter{center.openedKeys.contains($0.id)}
+        let source=opened.count==1 ? opened.first:(candidates.count==1 && center.openedKeys.isEmpty ? candidates.first:nil)
         let label:String
         if let saved {label="项目草稿已写 "+String(saved.completed)+" / "+String(saved.total)+" 项 · 原文未改动"}
         else if let source {label="从「"+source.title+"」建立草稿，保留原件"}
@@ -238,10 +234,32 @@ struct WorkView:View {
             }
         }.padding(14).background(pine.opacity(0.06),in:RoundedRectangle(cornerRadius:12))
     }
+    @ViewBuilder private func reviewed(_ r:WorkReport,expanded:Bool=false)->some View {
+        let current=expanded && center.noteSummary(r)==nil && center.ledger.current(r.id) && center.hasInput(r.id)
+        reportRow(r,expanded:current)
+        if current {
+            OpenReview(center:center,report:center.ledger.compared(r),details:{sheet = .review(r)})
+                .id(r.id)
+        }
+        if let name=center.suggestedPlanTitle(r) {
+            HStack{
+                Text("用「"+name+"」作为项目名称").lineLimit(2).truncationMode(.middle)
+                Spacer()
+                Button("建项目并续写"){launch(r.sceneID,r)}.fixedSize()
+            }.padding(12).background(pine.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
+        }
+        Divider()
+    }
     @ViewBuilder private var content:some View {
         if section==0 {
-            if showExample {FirstReview()}
-            if let source=center.noteSource,query.isEmpty,reports.contains(where:{$0.id==source.id}){
+            let rows=reports
+            let count=query.isEmpty ? rows.prefix{center.openedKeys.contains($0.id)}.count:0
+            if showExample && !center.loading {FirstReview()}
+            if count>0 {
+                title(count==1 ? "本次核对":"本次核对 · "+String(count)+" 份")
+                ForEach(rows.prefix(count)){r in reviewed(r,expanded:count==1)}
+            }
+            if let source=center.noteSource,query.isEmpty,rows.contains(where:{$0.id==source.id}){
                 NoteSuggestions(center:center,report:source)
             }
             if let item=todo.first(where:{!$0.done && !center.waiting($0) && $0.sourceMissing != true}) {
@@ -250,33 +268,24 @@ struct WorkView:View {
                 Divider()
             }
             HStack{
-                if !reports.isEmpty || !query.isEmpty {title("最近核对")}
+                if rows.count>count || !query.isEmpty {title(count==0 ? "最近核对":"其他记录")}
                 Spacer()
-                if reports.count>4 || !query.isEmpty {
+                if rows.count>4 || !query.isEmpty {
                     TextField("搜索文件或场景",text:$query).textFieldStyle(.roundedBorder).frame(width:160)
                 }
             }
-            if reports.isEmpty && (selected != nil || !query.isEmpty) {
+            if rows.isEmpty && (selected != nil || !query.isEmpty) {
                 Text(query.isEmpty ? "拖入 Word、PDF、文本或截图开始核对。":"没有匹配的核对记录。")
                     .foregroundStyle(muted).padding(.top,6)
             }
-            ForEach(reports.prefix(1)){r in
-                reportRow(r)
-                if let name=center.suggestedPlanTitle(r) {
-                    HStack{
-                        Text("用「"+name+"」作为项目名称").lineLimit(2).truncationMode(.middle)
-                        Spacer()
-                        Button("建项目并续写"){launch(r.sceneID,r)}.fixedSize()
-                    }.padding(12).background(pine.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
-                }
-                Divider()
-            }
+            if count==0,let first=rows.first {reviewed(first)}
             if let selected,query.isEmpty {
                 ForEach(center.writing){skill in
                     let scene=skill.id==Skill.standardPlan.id ? "plan":skill.id.uuidString
-                    if reports.contains(where:{$0.sceneID==scene}) || center.ledger.draft(selected.id,skill.id) != nil {
+                    if rows.prefix(count==0 ? rows.count:count).contains(where:{$0.sceneID==scene}) ||
+                        (count==0 && center.ledger.draft(selected.id,skill.id) != nil) {
                         documentRow(skill,project:selected)
-                    }else{
+                    }else if count==0 {
                         Button{
                             launch(scene,nil)
                         }label:{Label("撰写"+skill.name,systemImage:"square.and.pencil")}
@@ -284,7 +293,7 @@ struct WorkView:View {
                     }
                 }
             }
-            ForEach(reports.dropFirst()){r in reportRow(r);Divider()}
+            ForEach(rows.dropFirst(max(count,1))){r in reportRow(r);Divider()}
             if selected==nil && query.isEmpty {
                 DisclosureGroup("浏览全部场景",isExpanded:$showScenes){
                     ForEach(center.scenes){ s in
@@ -333,7 +342,12 @@ struct WorkView:View {
                 header
                 Divider()
                 WorkNotice(center:center)
-                if !center.message.isEmpty {Text(center.message).foregroundStyle(amber).padding(10).textSelection(.enabled)}
+                if !center.message.isEmpty {
+                    ScrollView{Text(center.message).foregroundStyle(amber).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)}
+                        .scrollBounceBehavior(.basedOnSize).frame(height:min(80,CGFloat(center.message.components(separatedBy:"\n").count)*22+6))
+                        .padding(.horizontal,26).padding(.top,8)
+                }
                 if let alert=center.alert {
                     HStack {
                         Button{sheet = .task(alert)}label:{
@@ -360,7 +374,7 @@ struct WorkView:View {
                 FollowBar(center:center,follow:center.follow)
                 ScrollView{
                     LazyVStack(alignment:.leading,spacing:7){content}.padding(.horizontal,26).padding(.vertical,17)
-                }
+                }.id(center.intakeRequest)
             }.background(paper)
         }.frame(minWidth:820,minHeight:540).tint(pine)
         .overlay{
@@ -370,7 +384,7 @@ struct WorkView:View {
             }
         }
         .dropDestination(for:URL.self){urls,_ in
-            guard !center.loading,!urls.isEmpty,urls.allSatisfy({$0.isFileURL}) else{return false}
+            guard !urls.isEmpty,urls.allSatisfy({$0.isFileURL}) else{return false}
             center.read(urls);return true
         } isTargeted:{dropping=$0}
         .onChange(of:center.intakeRequest){_,_ in query="";section=0}
@@ -395,6 +409,63 @@ struct WorkView:View {
             case .review(let r):ReportDetail(center:center,original:r,onDraft:{copyAfterDismiss=$0})
             }
         }
+    }
+}
+
+// Show the result of a deliberate open next to the original evidence.
+// Background refreshes update these rows without moving the user's selection.
+private struct OpenReview:View {
+    @ObservedObject var center:WorkCenter
+    let report:WorkReport
+    let details:()->Void
+    @ViewState private var expanded:String?
+    var body:some View {
+        VStack(alignment:.leading,spacing:12){
+            if report.checked>0 && report.issues.isEmpty {
+                Label(report.partial ? "可见字段未发现问题":"已核对的字段未发现问题",systemImage:"checkmark.circle")
+                    .foregroundStyle(pine)
+            }
+            ForEach(report.issues.prefix(3)){issue in
+                VStack(alignment:.leading,spacing:6){
+                    HStack(alignment:.firstTextBaseline,spacing:9){
+                        Image(systemName:"exclamationmark.circle").foregroundStyle(amber)
+                        Text(issue.field).fontWeight(.semibold)
+                        Text(issue.kind == .empty ? "请补充这一项":issue.message)
+                            .fixedSize(horizontal:false,vertical:true)
+                        Spacer(minLength:0)
+                    }
+                    if let row=issue.line,let body=center.sampleText(report.id) {
+                        Button{
+                            expanded=expanded==issue.id ? nil:issue.id
+                        }label:{
+                            HStack{
+                                Text(expanded==issue.id ? "收起上下文":issue.evidence)
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+                                Image(systemName:expanded==issue.id ? "chevron.up":"chevron.down").font(.caption2)
+                            }
+                        }.buttonStyle(.plain).foregroundStyle(muted).padding(.leading,24)
+                        if expanded==issue.id {SourceLines(source:body,line:row)}
+                    }
+                    if issue.kind == .conflict {
+                        Text(issue.source).foregroundStyle(muted).textSelection(.enabled).padding(.leading,24)
+                    }
+                }.padding(.vertical,4)
+            }
+            HStack(spacing:14){
+                Button(report.issues.count>3 ? "查看全部 "+String(report.issues.count)+" 项":"查看核对依据",action:details)
+                    .foregroundStyle(pine)
+                if center.isFollowing(report.id) {
+                    Spacer()
+                    Label("保存原件后自动复查",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(muted)
+                    Menu{
+                        Button("在访达中显示"){center.revealSource(report.id)}
+                        Button("停止复查"){center.stopFollowing(report.id)}
+                    }label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).fixedSize()
+                        .accessibilityLabel("原件与复查")
+                }
+            }.buttonStyle(.plain).font(.callout).padding(.vertical,4)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.bottom,5)
+        .onChange(of:report.date){_,_ in expanded=nil}
     }
 }
 

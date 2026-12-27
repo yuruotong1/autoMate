@@ -4,6 +4,14 @@ import Darwin
 // Remember exactly the local file that was imported. An editor may save by
 // replacing the inode, but a link must not redirect a check to another folder.
 struct WorkFile {
+    // Check the origin before resolving or stat'ing a path supplied by another app.
+    static func accepts(_ url:URL)->Bool {
+        guard url.isFileURL,url.baseURL==nil,url.user==nil,url.password==nil,url.port==nil,
+              ["","localhost"].contains(url.host?.lowercased() ?? ""),
+              url.path.hasPrefix("/"),!url.path.contains("\0"),
+              !url.hasDirectoryPath,url.query==nil,url.fragment==nil else{return false}
+        return true
+    }
     let url:URL
     let key:String
     let parent:String
@@ -39,7 +47,7 @@ struct WorkFile {
         return current==stamp
     }
     func read(after previous:Stamp?=nil)throws->Snapshot? {
-        guard url.isFileURL,Self.directoryID(url)==parent else{throw WorkInput.ReadFailure.invalid}
+        guard Self.accepts(url),Self.directoryID(url)==parent else{throw WorkInput.ReadFailure.invalid}
         let before=try Stamp(url)
         if previous==before {return nil}
         let input=try WorkInput.file(URL(fileURLWithPath:url.path))

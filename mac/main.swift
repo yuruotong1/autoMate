@@ -23,6 +23,14 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
     private var shortcutTime:TimeInterval = -1
     private var showingMenu=false
     private var outsideClick:Any?
+    // Finder can send an open event before the floating panel exists.
+    private var readyForDocuments=false
+    private var openedAtLaunch=false
+    func application(_ application:NSApplication,open urls:[URL]){
+        guard !urls.isEmpty else{return}
+        if readyForDocuments {openWork()} else {openedAtLaunch=true}
+        center.read(urls)
+    }
     func applicationDidFinishLaunching(_ event:Notification){
         let menu=NSMenu()
         let item=NSMenuItem();menu.addItem(item)
@@ -160,7 +168,8 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
         if !installed{model.notice="快捷键被占用，请点菜单栏的桐木图标"}
         show(passive:true)
-        if !UserDefaults.standard.bool(forKey:"seen-workspace-v1") {
+        readyForDocuments=true
+        if openedAtLaunch || !UserDefaults.standard.bool(forKey:"seen-workspace-v1") {
             openWork()
             UserDefaults.standard.set(true,forKey:"seen-workspace-v1")
         }
@@ -196,6 +205,7 @@ final class Desk:NSObject,NSApplicationDelegate,NSWindowDelegate{
             w.contentMinSize=NSSize(width:820,height:540)
             w.center();home=w;center.workWindow=w
         }
+        if home?.isMiniaturized==true {home?.deminiaturize(nil)}
         NSApp.activate(ignoringOtherApps:true);home?.makeKeyAndOrderFront(nil)
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
@@ -861,4 +871,7 @@ let application=NSApplication.shared
 let desk=Desk()
 application.setActivationPolicy(.accessory)
 application.delegate=desk
+#if FINDER_TEST
+installDeliveryProbe(desk)
+#endif
 application.run()
