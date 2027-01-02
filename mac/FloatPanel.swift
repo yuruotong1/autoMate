@@ -5,8 +5,20 @@ import SwiftUI
 final class FloatPanel:NSPanel {
     override var canBecomeMain:Bool {false}
     private weak var assistant:Assistant?
+    #if SKYCUA_DIRECT
+    // Only the input field needs the keyboard. Guides and the icon are passive.
+    override var canBecomeKey:Bool {assistant?.compact==false && assistant?.panelRun==nil}
+
+    func showPassively(){
+        // Let AppKit return keyboard ownership before putting the icon back.
+        // Calling resignKey() directly only runs the resignation callbacks.
+        if isKeyWindow {orderOut(nil)}
+        orderFrontRegardless()
+    }
+    #else
     // A collapsed icon must not take the keyboard after a document sheet closes.
     override var canBecomeKey:Bool {assistant?.compact==false}
+    #endif
 
     var contextMenuAction:(()->Void)?
     override func sendEvent(_ event:NSEvent){

@@ -6,8 +6,12 @@ extension Assistant {
     static let iconSize=NSSize(width:26,height:26)
     var miniSize:NSSize {
         if compact {return Self.iconSize}
+        #if SKYCUA_DIRECT
+        let detailHeight:CGFloat = working ? 22 : (setup == nil ? 0:131)
+        #else
         if run != nil {return RunPanel.size}
         let detailHeight:CGFloat = item == nil ? 0:35
+        #endif
         return NSSize(width:240,height:36 + detailHeight + (notice.isEmpty ? 0:28))
     }
 }
@@ -48,6 +52,7 @@ struct Mini:View {
     var showMenu:()->Void
     @FocusState private var focus:Bool
     private let mint=green
+    #if !SKYCUA_DIRECT
     private var hasText:Bool{!model.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
     private var menu:some View {
         Button(action:showMenu){
@@ -83,12 +88,31 @@ struct Mini:View {
             .accessibilityLabel(state.label)
             .help(state.label+" · 右键可隐藏或退出桐木")
     }
+    #else
+    private var iconState:(badge:String?,label:String) {
+        if model.listening {return ("mic.fill","语音输入中")}
+        if model.working {return ("stop.fill","正在执行，点击停止")}
+        if !model.notice.isEmpty {return ("exclamationmark",model.notice)}
+        return (nil,"打开桐木")
+    }
+    private var idle:some View {
+        let state=iconState
+        return Button{
+            if model.working {model.cancelReply();return}
+            model.expand?()
+        }label:{Launcher(badge:state.badge)}
+            .accessibilityLabel(state.label)
+            .help(state.label+" · 右键可隐藏或退出桐木")
+    }
+    #endif
     private var entry:some View {
         HStack(spacing:8){
+            #if !SKYCUA_DIRECT
             Button{model.openWork?()}label:{
                 Image(systemName:model.workHint.isEmpty ? "rectangle.grid.2x2":"bell.fill")
                     .font(.system(size:14,weight:.semibold)).foregroundStyle(green).frame(width:20,height:26)
             }.help(model.workHint.isEmpty ? "工作台  ⌘1":model.workHint).accessibilityLabel("打开工作台")
+            #endif
             if model.listening {
                 if model.recording {
                     HStack(alignment:.center,spacing:2){
@@ -99,32 +123,58 @@ struct Mini:View {
                     }.accessibilityLabel("麦克风音量 \(model.inputLevel) / 5")
                 }
             }
+            #if SKYCUA_DIRECT
+            if model.working || model.listening {
+                let label = model.working ? model.progress : model.transcript.isEmpty ? model.voiceStatus : model.transcript
+                Text(label).lineLimit(1).truncationMode(.head)
+                    .font(.system(size:14,weight:.medium)).foregroundStyle(green)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .accessibilityLabel(label)
+            } else {
+                editor("说话或输入")
+            }
+            VoiceButton(model:model).frame(width:36,height:36)
+            #else
             let hint=model.working ? "正在回答，仍可输入…" : model.listening ? (model.transcript.isEmpty ? model.voiceStatus:model.transcript) : (LocalChecker.hasModel ? "说话或输入":"明天提醒我交材料")
-            TextField("",text:Binding(get:{model.input},set:{model.editText($0)}),
-                      prompt:Text(hint).foregroundColor(model.listening ? green:.black.opacity(0.5)))
-                .accessibilityLabel("输入任务").font(.system(size:14,weight:.medium))
-                .textFieldStyle(.plain).focusEffectDisabled().focused($focus)
-                .lineLimit(1).onSubmit{model.send()}
-                .onAppear{
-                    DispatchQueue.main.async{
-                        guard !model.compact else{return}
-                        focus=true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline:.now()+0.08){
-                        guard !model.compact,let panel=NSApp.keyWindow as? FloatPanel,
-                              let editor=panel.firstResponder as? NSTextView,
-                              editor.selectedRange().length==editor.string.utf16.count else{return}
-                        editor.setSelectedRange(NSRange(location:editor.string.utf16.count,length:0))
-                    }
-                }
+            editor(hint)
             if model.working {
                 Button{model.cancelReply()}label:{
                     Image(systemName:"stop.circle").font(.system(size:17)).frame(width:22,height:28)
                 }.accessibilityLabel("停止回答").help("停止回答，也可以按 Esc")
             }else{menu}
             voiceButton
-        }.padding(.leading,14).padding(.trailing,6).frame(height:36)
+            #endif
+        }.padding(.leading,14).padding(.trailing,entryPadding).frame(height:36)
     }
+    #if SKYCUA_DIRECT
+    private var entryPadding:CGFloat { 0 }
+    private var editorLabel:String { "输入消息" }
+    private var mayFocus:Bool { !model.compact && model.panelRun == nil && NSApp.keyWindow is FloatPanel }
+    #else
+    private var entryPadding:CGFloat { 6 }
+    private var editorLabel:String { "输入任务" }
+    private var mayFocus:Bool { !model.compact }
+    #endif
+    private func editor(_ hint:String)->some View {
+        TextField("",text:Binding(get:{model.input},set:{model.editText($0)}),
+                  prompt:Text(hint).foregroundColor(model.listening ? green:.black.opacity(0.5)))
+            .accessibilityLabel(editorLabel).font(.system(size:14,weight:.medium))
+            .textFieldStyle(.plain).focusEffectDisabled().focused($focus)
+            .lineLimit(1).onSubmit{model.send()}
+            .onAppear{
+                DispatchQueue.main.async{
+                    guard mayFocus else{return}
+                    focus=true
+                }
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.08){
+                    guard !model.compact,let panel=NSApp.keyWindow as? FloatPanel,
+                          let editor=panel.firstResponder as? NSTextView,
+                          editor.selectedRange().length==editor.string.utf16.count else{return}
+                    editor.setSelectedRange(NSRange(location:editor.string.utf16.count,length:0))
+                }
+            }
+    }
+    #if !SKYCUA_DIRECT
     private func result(_ s:Step,_ f:Skill)->some View{
         HStack(spacing:6){
             Text(model.issue.isEmpty ? f.name:"请核对"+model.issue)
@@ -133,10 +183,23 @@ struct Mini:View {
             Button(f.isWriting ? "开始写作":"开始指导"){model.launch(f)}.foregroundStyle(green).font(.system(size:12,weight:.medium))
         }.padding(.horizontal,14).frame(height:35)
     }
+    #endif
     @ViewBuilder private var expanded:some View {
         VStack(spacing:0){
             entry
+            #if SKYCUA_DIRECT
+            if model.working {
+                Text(model.input)
+                    .font(.system(size:12)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(width:210,height:16,alignment:.leading)
+                    .padding(.bottom,6)
+            } else if let step=model.setup {
+                SetupCard(step:step,shortcut:model.shortcutAvailable){model.setupAction?()}
+            }
+            #else
             if let s=model.item,let f=model.current {result(s,f)}
+            #endif
             if !model.notice.isEmpty {
                 Button{model.tapNotice()}label:{
                     Text(model.notice).font(.system(size:11)).foregroundStyle(.secondary)
@@ -150,18 +213,27 @@ struct Mini:View {
     }
     var body:some View {
         Group{
+            #if SKYCUA_DIRECT
+            if model.compact {idle}else{expanded}
+            #else
             if model.compact {idle}
             else if let run=model.run {
                 RunPanel(run:run,stop:{model.stopRun()},paste:{model.pastePicture()})
             }else{expanded}
+            #endif
         }
             .frame(width:model.miniSize.width,height:model.miniSize.height)
             .buttonStyle(.plain).tint(mint).environment(\.colorScheme,.light)
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)){n in
+                #if SKYCUA_DIRECT
+                if n.object is FloatPanel && !model.compact && model.panelRun==nil && !model.listening {focus=true}
+                #else
                 if n.object is FloatPanel && !model.compact && model.run==nil && !model.listening {focus=true}
+                #endif
             }
     }
 }
+#if !SKYCUA_DIRECT
 private struct StepDrag {
     let id:UUID
     let y:CGFloat
@@ -484,3 +556,4 @@ struct StepEditor:View {
          }
     }
 }
+#endif

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.tongmu.skycua.direct</string>
+<key>CFBundleExecutable</key><string>Tongmu</string>
+<key>CFBundleIconFile</key><string>autoMate.icns</string>
+<key>CFBundleName</key><string>桐木 SkyCUA</string>
+<key>CFBundleDisplayName</key><string>桐木 SkyCUA</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.8.4</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>点麦克风后在本机听写一句指令，停顿或再次点按即执行。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>在本机将中文语音转成文字，交给 SkyCUA 操作当前窗口。</string>
+<key>NSAccessibilityUsageDescription</key><string>按你的指令在当前窗口点击、滚动和输入文字。</string>
+<key>NSScreenCaptureUsageDescription</key><string>仅在执行指令时读取当前窗口，供本机 SkyCUA 判断下一步。</string>
+</dict></plist>
